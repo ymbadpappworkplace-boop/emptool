@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # FutureGen Flow
 
 ```
@@ -65,3 +66,6 @@ If login fails on Vercel, the page shows the API error message. The usual causes
 
 ## v2 features
 Teams · team tasks · announcements · meetings · reminders · notification centre (+ browser alerts) · idle detection (10 min) · kanban board · CSV export · weekly chart.
+=======
+
+>>>>>>> ac1b04a0efef1520c237ff68d2c5d2d4bc27bd38
