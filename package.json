@@ -1,3 +1,1 @@
-{"name":"futuregen-pm","version":"1.0.0","private":true,
-"scripts":{"dev":"next dev","build":"next build","start":"next start"},
-"dependencies":{"next":"14.2.15","react":"18.3.1","react-dom":"18.3.1"}}
+{"name":"futuregen-pm","version":"1.0.0","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start","db:setup":"node --env-file-if-exists=.env.local scripts/setup-supabase.mjs","db:import":"node --env-file-if-exists=.env.local scripts/import-db.mjs","admin:password":"node --env-file-if-exists=.env.local scripts/set-admin-password.mjs"},"dependencies":{"@supabase/supabase-js":"^2.120.0","next":"14.2.15","react":"18.3.1","react-dom":"18.3.1"}}
