@@ -29,7 +29,7 @@ label{font-size:12px;color:var(--mu);display:block;margin-bottom:5px}
 .row{display:flex;gap:12px;align-items:center}.wrap{flex-wrap:wrap}.sp{justify-content:space-between}
 .chip{padding:4px 10px;border-radius:99px;font-size:11px;font-weight:600;background:#ffffff14}
 .chip.in_progress,.chip.approved{background:#2ee59d22;color:var(--gr)}.chip.paused,.chip.pending,.chip.medium{background:#ffb54722;color:var(--am)}.chip.done{background:#8b7bff30;color:#bdb4ff}.chip.rejected,.chip.high{background:#ff6b8122;color:var(--rd)}.chip.low{background:#ffffff14;color:var(--mu)}
-.avatar{border-radius:50%;display:inline-grid;place-items:center;font-weight:700;position:relative;flex:none}
+.avatar{border-radius:50%;display:inline-grid;place-items:center;font-weight:700;position:relative;flex:none;background-size:cover;background-position:center}
 .bubble{position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:#59607f;border:3px solid var(--p1)}
 .bubble.on,.dot.on{background:var(--gr);box-shadow:0 0 0 0 #2ee59d99;animation:pulse 2s infinite}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#59607f;margin-right:6px}

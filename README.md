@@ -44,6 +44,17 @@ npm run admin:password
 
 For automation, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (or `ADMIN_PASSWORD_HASH`) in `.env.local` before running `db:setup` / `admin:password`. Remove `ADMIN_PASSWORD` afterwards.
 
+### Profiles & photos
+
+- Every user has **My profile** in the sidebar (employees and admins).
+- Users can change their name and upload a profile photo. Photos are resized in the browser to 256px and stored in `users.avatar` as a small data URL (no Storage bucket needed).
+- Admins can open **Employees → Details** to edit an employee's name, email, password, and photo.
+- If you added Supabase before this feature, run this once in the SQL Editor (or re-run `supabase/schema.sql`, which is idempotent):
+  ```sql
+  alter table public.users add column if not exists avatar text;
+  ```
+
+
 ### Notes
 
 - Only the server-side API route (`app/api/[...r]/route.js`) talks to Supabase, through `lib/db.js`. The service-role key must stay in `.env.local` / your hosting provider's server env vars.

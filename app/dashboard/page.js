@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ymd, ago, localInput, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell } from '@/lib/client';
+import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ymd, ago, localInput, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, ProfileEditor } from '@/lib/client';
 
 export default function Employee() {
   const { s, act, toasts, logout } = useApp('employee'); const [tab, setTab] = useState('home');
@@ -18,8 +18,8 @@ export default function Employee() {
   const sorted = [...tasks].sort((a, b) => (a.status === 'done') - (b.status === 'done') || pri[a.priority] - pri[b.priority]);
   const teamOf = (id) => teams.find((t) => t.id === id);
   const unreadN = s.notifs.filter((n) => !n.read).length;
-  const nav = [['home', 'Home', 'home'], ['board', 'My tasks', 'board'], ['timeline', 'Timeline', 'clock'], ['team', 'My team', 'users'], ['meetings', 'Meetings & news', 'video', upcoming.length], ['reminders', 'Reminders', 'alarm', reminders.filter((r) => !r.fired).length], ['report', 'Daily report', 'file'], ['leave', 'Leave', 'calendar']];
-  const titles = { home: [`Hi ${me.name.split(' ')[0]} 👋`, running ? 'You’re in the zone — timer is running.' : onBreak ? 'Timer is paused.' : 'Pick a task to start your timer.'], board: ['My tasks', 'Everything assigned to you.'], timeline: ['Timeline', 'Your day, minute by minute.'], team: ['My team', 'Who you work with and who is online.'], meetings: ['Meetings & announcements', 'Stay in the loop.'], reminders: ['Reminders', 'Set your own nudges.'], report: ['Daily report', 'Tell the team what you got done.'], leave: ['Leave', 'Request time off and track the answer.'] };
+  const nav = [['home', 'Home', 'home'], ['board', 'My tasks', 'board'], ['timeline', 'Timeline', 'clock'], ['team', 'My team', 'users'], ['meetings', 'Meetings & news', 'video', upcoming.length], ['reminders', 'Reminders', 'alarm', reminders.filter((r) => !r.fired).length], ['report', 'Daily report', 'file'], ['leave', 'Leave', 'calendar'], ['profile', 'My profile', 'users']];
+  const titles = { home: [`Hi ${me.name.split(' ')[0]} 👋`, running ? 'You’re in the zone — timer is running.' : onBreak ? 'Timer is paused.' : 'Pick a task to start your timer.'], board: ['My tasks', 'Everything assigned to you.'], timeline: ['Timeline', 'Your day, minute by minute.'], team: ['My team', 'Who you work with and who is online.'], meetings: ['Meetings & announcements', 'Stay in the loop.'], reminders: ['Reminders', 'Set your own nudges.'], report: ['Daily report', 'Tell the team what you got done.'], leave: ['Leave', 'Request time off and track the answer.'], profile: ['My profile', 'Update your name and photo.'] };
 
   const TaskCard = ({ t }) => {
     const live = running?.id === t.id, tm = teamOf(t.teamId);
@@ -86,7 +86,7 @@ export default function Employee() {
         {tab === 'team' && (teams.length ? teams.map((t) => (
           <div className="card" key={t.id}><div className="row sp"><h2 style={{ margin: 0 }}><span className="tag" style={{ '--c': t.color, fontSize: 14 }}><Icon n="users" size={14} />{t.name}</span></h2><span className="chip">{t.members.filter((m) => { const u = users.find((x) => x.id === m); return u && isOnline(u, now); }).length}/{t.members.length} online</span></div>
             <div className="grid g3" style={{ marginTop: 14 }}>{t.members.map((m) => { const u = users.find((x) => x.id === m); if (!u) return null; const on = isOnline(u, now); return (
-              <div className="member" key={m}><Avatar name={u.name} on={on} /><div><strong>{u.name}{u.id === me.id && ' (you)'}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{on ? 'Online now' : u.lastSeen ? 'Seen ' + ago(u.lastSeen, now) : 'Offline'}</div></div></div>); })}</div></div>))
+              <div className="member" key={m}><Avatar name={u.name} avatar={u.avatar} on={on} /><div><strong>{u.name}{u.id === me.id && ' (you)'}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{on ? 'Online now' : u.lastSeen ? 'Seen ' + ago(u.lastSeen, now) : 'Offline'}</div></div></div>); })}</div></div>))
           : <div className="empty">You haven’t been added to a team yet.</div>)}
 
         {tab === 'meetings' && <div className="grid g2"><div><h2>Meetings</h2>{upcoming.map((m) => <Meet key={m.id} m={m} />)}{!upcoming.length && <div className="empty">No upcoming meetings.</div>}</div>
@@ -112,6 +112,17 @@ export default function Employee() {
           <button className="btn" onClick={async () => (await act('leave/create', lv, 'Leave request sent')) && setLv({ reason: '', from: '', to: '' })}>Submit request</button></div>
           {[...s.leaves].reverse().map((l) => <div key={l.id} className="tcard row sp wrap"><div><strong>{l.from} → {l.to}</strong><div className="sub" style={{ margin: 0 }}>{l.reason}</div></div><span className={'chip ' + l.status}>{l.status}</span></div>)}
           {!s.leaves.length && <div className="empty">No leave requests yet.</div>}</>}
+
+        {tab === 'profile' && <div className="grid g2">
+          <div className="card"><h2>My profile</h2><ProfileEditor user={me} act={act} self /></div>
+          <div className="card"><h2>Account</h2>
+            <div className="row" style={{ gap: 14, marginBottom: 14 }}><Avatar name={me.name} avatar={me.avatar} size={56} /><div><strong>{me.name}</strong><div className="sub" style={{ margin: 0 }}>{me.email}</div></div></div>
+            <div className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}><span>Role</span><span className="chip">{me.role}</span></div>
+            <div className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}><span>Teams</span><span>{teams.length ? teams.map((t) => t.name).join(', ') : '—'}</span></div>
+            <div className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}><span>Tasks done</span><span>{tasks.filter((t) => t.status === 'done').length}/{tasks.length}</span></div>
+            <p className="sub" style={{ margin: '14px 0 0', fontSize: 12 }}>Your email, name and password are managed by your admin. You can change your photo here.</p>
+          </div>
+        </div>}
       </Shell>
 
       {idle && <div className="modal"><div className="box">

@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useApp, useTick, hm, hrs, dayStart, time, dt, dateStr, ymd, ago, localInput, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell } from '@/lib/client';
+import { useApp, useTick, hm, hrs, dayStart, time, dt, dateStr, ymd, ago, localInput, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, ProfileEditor } from '@/lib/client';
 
 const COLORS = ['#8B7BFF', '#FF6FB5', '#2EE59D', '#4CC9F0', '#FFB547', '#FF6B81'];
 export default function Admin() {
@@ -25,8 +25,8 @@ export default function Admin() {
   const Pick = ({ val, set }) => <div className="pick">{users.map((u) => <label key={u.id}><input type="checkbox" checked={val.includes(u.id)} onChange={() => set(toggle(val, u.id))} />{u.name}</label>)}</div>;
   const exportCsv = () => { const csv = ['Name,Email,Hours today,Total hours,Tasks done,Tasks total,Idle minutes,Focus %', ...rows.map((r) => [r.u.name, r.u.email, hrs(r.today), hrs(r.total), r.done, r.all, Math.round(r.idle / 6e4), r.score].join(','))].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `team-hours-${ymd(now)}.csv`; a.click(); flash('Report exported'); };
-  const nav = [['overview', 'Overview', 'chart'], ['employees', 'Employees', 'users'], ['teams', 'Teams', 'board'], ['tasks', 'Tasks', 'tasks'], ['meetings', 'Meetings', 'video'], ['announce', 'Announcements', 'mega'], ['leaves', 'Leave', 'calendar', pending], ['reports', 'Reports', 'file']];
-  const titles = { overview: ['Team overview', 'Live status, hours and output across everyone.'], employees: ['Employees', 'Create logins. Employees can’t change their email or password.'], teams: ['Teams', 'Group people and assign work to whole teams.'], tasks: ['Tasks', 'Assign work to a person or a team.'], meetings: ['Meetings', 'Schedule a meeting with people or a team.'], announce: ['Announcements', 'Broadcast news to everyone or a single team.'], leaves: ['Leave requests', 'Approve or reject time off.'], reports: ['Daily reports', 'What everyone says they did.'] };
+  const nav = [['overview', 'Overview', 'chart'], ['employees', 'Employees', 'users'], ['teams', 'Teams', 'board'], ['tasks', 'Tasks', 'tasks'], ['meetings', 'Meetings', 'video'], ['announce', 'Announcements', 'mega'], ['leaves', 'Leave', 'calendar', pending], ['reports', 'Reports', 'file'], ['profile', 'My profile', 'users']];
+  const titles = { overview: ['Team overview', 'Live status, hours and output across everyone.'], employees: ['Employees', 'Create logins and edit employee details.'], teams: ['Teams', 'Group people and assign work to whole teams.'], tasks: ['Tasks', 'Assign work to a person or a team.'], meetings: ['Meetings', 'Schedule a meeting with people or a team.'], announce: ['Announcements', 'Broadcast news to everyone or a single team.'], leaves: ['Leave requests', 'Approve or reject time off.'], reports: ['Daily reports', 'What everyone says they did.'], profile: ['My profile', 'Update your name and photo.'] };
   const su = sel && U(sel), dd = day || now;
 
   return (
@@ -42,7 +42,7 @@ export default function Admin() {
           <div className="grid g2">
             <div className="card"><div className="row sp"><h2>Who’s here</h2><button className="btn ghost sm" onClick={exportCsv}><Icon n="dl" size={14} /> Export CSV</button></div>
               {rows.map(({ u, on }) => <div key={u.id} className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)', cursor: 'pointer' }} onClick={() => setSel(u.id)}>
-                <div className="row"><Avatar name={u.name} on={on} /><div><strong>{u.name}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{on ? 'Online' : u.lastSeen ? 'Last seen ' + ago(u.lastSeen, now) : 'Never signed in'}</div></div></div>{status(u)}</div>)}
+                <div className="row"><Avatar name={u.name} avatar={u.avatar} on={on} /><div><strong>{u.name}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{on ? 'Online' : u.lastSeen ? 'Last seen ' + ago(u.lastSeen, now) : 'Never signed in'}</div></div></div>{status(u)}</div>)}
               {!rows.length && <div className="empty">Add your first employee in the Employees tab.</div>}</div>
             <div><div className="card"><h2>Last 7 days · team hours</h2><div className="wk">{week.map((w) => <div key={w.l}><i style={{ height: Math.max(3, (w.h / maxW) * 110) }} />{w.l}<br /><b style={{ color: '#fff' }}>{hrs(w.h)}h</b></div>)}</div></div>
               <div className="card"><h2>Hours today</h2>{[...rows].sort((a, b) => b.today - a.today).map(({ u, today }) => <div key={u.id} style={{ marginBottom: 12 }}><div className="row sp"><span>{u.name}</span><b>{hm(today)}</b></div><div className="bar"><i style={{ width: (today / maxD) * 100 + '%' }} /></div></div>)}
@@ -56,7 +56,7 @@ export default function Admin() {
             <div><label>Password</label><input value={ne.password} onChange={(e) => setNe({ ...ne, password: e.target.value })} placeholder="kasunfuture" /></div></div>
             <button className="btn" onClick={async () => (await act('employee/create', ne, 'Employee created')) && setNe({ name: '', email: '', password: '' })}>Create employee</button></div>
           <div className="card" style={{ overflow: 'auto' }}><table><thead><tr><th>Employee</th><th>Status</th><th>Today</th><th>Total</th><th>Idle</th><th>Focus</th><th>Done</th><th /></tr></thead><tbody>
-            {rows.map(({ u, today, total, done, all, on, idle, score }) => <tr key={u.id}><td><div className="row"><Avatar name={u.name} on={on} size={34} /><div><strong>{u.name}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{u.email}</div></div></div></td>
+            {rows.map(({ u, today, total, done, all, on, idle, score }) => <tr key={u.id}><td><div className="row"><Avatar name={u.name} avatar={u.avatar} on={on} size={34} /><div><strong>{u.name}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{u.email}</div></div></div></td>
               <td>{status(u)}</td><td>{hm(today)}</td><td>{hm(total)}</td><td>{hm(idle)}</td><td><div className="bar" style={{ width: 70 }}><i style={{ width: score + '%' }} /></div><small>{score}%</small></td><td>{done}/{all}</td>
               <td><div className="row"><button className="btn ghost sm" onClick={() => setSel(u.id)}>Details</button><button className="ico" onClick={() => confirm(`Delete ${u.name} and their tasks?`) && act('employee/delete', { id: u.id }, 'Employee removed')}><Icon n="trash" /></button></div></td></tr>)}
           </tbody></table>{!rows.length && <div className="empty">No employees yet.</div>}</div></>}
@@ -92,7 +92,7 @@ export default function Admin() {
           <label>Invite a team</label><select value={mt0.teamId} onChange={(e) => setMt0({ ...mt0, teamId: e.target.value })}><option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
           <label>…and/or pick people</label><Pick val={mt0.attendees} set={(a) => setMt0({ ...mt0, attendees: a })} />
           <button className="btn" onClick={async () => (await act('meeting/create', { ...mt0, at: mt0.at ? new Date(mt0.at).getTime() : 0 }, 'Meeting scheduled — invites sent')) && setMt0({ title: '', at: '', duration: 30, link: '', teamId: '', attendees: [] })}>Schedule & notify</button></div>
-          <div><h2>Scheduled</h2>{[...meetings].sort((a, b) => a.at - b.at).map((m) => <div className="meet" key={m.id}><div style={{ flex: 1 }}><strong>{m.title}</strong>{m.at < now && <span className="chip low" style={{ marginLeft: 8 }}>past</span>}<div className="sub" style={{ margin: '2px 0 6px', fontSize: 12 }}>{dt(m.at)} · {m.duration} min</div><div className="row" style={{ gap: 4 }}>{m.attendees.slice(0, 6).map((id) => <Avatar key={id} name={U(id)?.name || '?'} size={24} />)}{m.attendees.length > 6 && <small>+{m.attendees.length - 6}</small>}</div></div><button className="ico" onClick={() => act('meeting/delete', { id: m.id }, 'Meeting cancelled')}><Icon n="trash" /></button></div>)}{!meetings.length && <div className="empty">No meetings scheduled.</div>}</div></div>}
+          <div><h2>Scheduled</h2>{[...meetings].sort((a, b) => a.at - b.at).map((m) => <div className="meet" key={m.id}><div style={{ flex: 1 }}><strong>{m.title}</strong>{m.at < now && <span className="chip low" style={{ marginLeft: 8 }}>past</span>}<div className="sub" style={{ margin: '2px 0 6px', fontSize: 12 }}>{dt(m.at)} · {m.duration} min</div><div className="row" style={{ gap: 4 }}>{m.attendees.slice(0, 6).map((id) => <Avatar key={id} name={U(id)?.name || '?'} avatar={U(id)?.avatar} size={24} />)}{m.attendees.length > 6 && <small>+{m.attendees.length - 6}</small>}</div></div><button className="ico" onClick={() => act('meeting/delete', { id: m.id }, 'Meeting cancelled')}><Icon n="trash" /></button></div>)}{!meetings.length && <div className="empty">No meetings scheduled.</div>}</div></div>}
 
         {tab === 'announce' && <div className="grid g2"><div className="card"><h2>New announcement</h2><label>Title</label><input value={an.title} onChange={(e) => setAn({ ...an, title: e.target.value })} />
           <label>Message</label><textarea rows={4} value={an.body} onChange={(e) => setAn({ ...an, body: e.target.value })} />
@@ -100,16 +100,27 @@ export default function Admin() {
           <button className="btn" onClick={async () => (await act('announce/create', an, 'Announcement published')) && setAn({ title: '', body: '', teamId: '' })}>Publish</button></div>
           <div><h2>Published</h2>{[...announcements].reverse().map((a) => <div className="ann" key={a.id}><div className="row sp"><strong>{a.title}</strong><button className="ico" onClick={() => act('announce/delete', { id: a.id })}><Icon n="trash" size={15} /></button></div><p>{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)} · {a.teamId ? T(a.teamId)?.name : 'Everyone'}</small></div>)}{!announcements.length && <div className="empty">Nothing published yet.</div>}</div></div>}
 
-        {tab === 'leaves' && <>{[...leaves].reverse().map((l) => <div key={l.id} className="tcard row sp wrap"><div className="row"><Avatar name={U(l.userId)?.name || '?'} size={36} /><div><strong>{U(l.userId)?.name}</strong> · {l.from} → {l.to}<div className="sub" style={{ margin: 0 }}>{l.reason}</div></div></div>
+        {tab === 'leaves' && <>{[...leaves].reverse().map((l) => <div key={l.id} className="tcard row sp wrap"><div className="row"><Avatar name={U(l.userId)?.name || '?'} avatar={U(l.userId)?.avatar} size={36} /><div><strong>{U(l.userId)?.name}</strong> · {l.from} → {l.to}<div className="sub" style={{ margin: 0 }}>{l.reason}</div></div></div>
           <div className="row">{l.status === 'pending' ? <><button className="btn gr sm" onClick={() => act('leave/decide', { id: l.id, status: 'approved' }, 'Leave approved')}>Approve</button><button className="btn rd sm" onClick={() => act('leave/decide', { id: l.id, status: 'rejected' }, 'Leave rejected')}>Reject</button></> : <span className={'chip ' + l.status}>{l.status}</span>}</div></div>)}
           {!leaves.length && <div className="empty">No leave requests yet.</div>}</>}
 
-        {tab === 'reports' && <>{[...reports].reverse().map((r) => <div key={r.id} className="tcard"><div className="row"><Avatar name={U(r.userId)?.name || '?'} size={30} /><strong>{U(r.userId)?.name}</strong><small style={{ color: 'var(--mu)' }}>{dt(r.createdAt)}{r.taskId && ' · ' + (tasks.find((t) => t.id === r.taskId)?.title || '')}</small></div><p style={{ marginTop: 8, lineHeight: 1.5 }}>{r.text}</p></div>)}
+        {tab === 'reports' && <>{[...reports].reverse().map((r) => <div key={r.id} className="tcard"><div className="row"><Avatar name={U(r.userId)?.name || '?'} avatar={U(r.userId)?.avatar} size={30} /><strong>{U(r.userId)?.name}</strong><small style={{ color: 'var(--mu)' }}>{dt(r.createdAt)}{r.taskId && ' · ' + (tasks.find((t) => t.id === r.taskId)?.title || '')}</small></div><p style={{ marginTop: 8, lineHeight: 1.5 }}>{r.text}</p></div>)}
           {!reports.length && <div className="empty">No reports submitted yet.</div>}</>}
+
+        {tab === 'profile' && <div className="grid g2">
+          <div className="card"><h2>My profile</h2><ProfileEditor user={s.me} act={act} self /></div>
+          <div className="card"><h2>Account</h2>
+            <div className="row" style={{ gap: 14, marginBottom: 14 }}><Avatar name={s.me.name} avatar={s.me.avatar} size={56} /><div><strong>{s.me.name}</strong><div className="sub" style={{ margin: 0 }}>{s.me.email}</div></div></div>
+            <div className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}><span>Role</span><span className="chip">Administrator</span></div>
+            <div className="row sp" style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}><span>Employees</span><span>{users.length}</span></div>
+            <p className="sub" style={{ margin: '14px 0 0', fontSize: 12 }}>To change your password, run <code>npm run admin:password</code> on the server.</p>
+          </div>
+        </div>}
       </Shell>
 
       {su && <div className="drawer">
-        <div className="row sp"><div className="row"><Avatar name={su.name} on={isOnline(su, now)} size={52} /><div><h2 style={{ fontSize: 22, margin: 0 }}>{su.name}</h2><div className="sub" style={{ margin: 0 }}>{su.email}</div></div></div><button className="btn ghost sm" onClick={() => { setSel(null); setDay(null); }}>Close</button></div>
+        <div className="row sp"><div className="row"><Avatar name={su.name} avatar={su.avatar} on={isOnline(su, now)} size={52} /><div><h2 style={{ fontSize: 22, margin: 0 }}>{su.name}</h2><div className="sub" style={{ margin: 0 }}>{su.email}</div></div></div><button className="btn ghost sm" onClick={() => { setSel(null); setDay(null); }}>Close</button></div>
+        <div className="card" style={{ marginTop: 20 }}><h2>Edit employee</h2><ProfileEditor user={su} act={act} /></div>
         <div className="row" style={{ margin: '20px 0' }}><label style={{ margin: 0 }}>Day</label><input type="date" style={{ margin: 0, width: 180 }} value={ymd(dd)} max={ymd(now)} onChange={(e) => e.target.value && setDay(new Date(e.target.value + 'T12:00').getTime())} /></div>
         {(() => { const a = dayStart(dd), b = Math.min(a + 864e5, now), Tk = mtk(su.id), B = mbr(su.id), ev = events(Tk, B, a, b);
           return <>

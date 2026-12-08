@@ -9,9 +9,13 @@ create table if not exists public.users (
   email       text not null unique,
   password    text not null,                      -- sha256(password) hex
   role        text not null default 'employee' check (role in ('admin', 'employee')),
+  avatar      text,                               -- data:image/... URL, or null
   last_seen   bigint not null default 0,
   created_at  bigint not null
 );
+
+-- Existing projects: add the avatar column if this schema was run before.
+alter table public.users add column if not exists avatar text;
 
 -- Tasks -------------------------------------------------------------------
 create table if not exists public.tasks (

@@ -9,6 +9,15 @@ import {
 export const dynamic = 'force-dynamic';
 const IDLE_MS = 10 * 60 * 1000;
 const err = (m, s = 400) => NextResponse.json({ error: m }, { status: s });
+const AVATAR_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i;
+function avatarError(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const s = String(v);
+  if (s.length > 400_000) return 'That image is too large — try a smaller photo';
+  if (AVATAR_RE.test(s)) return null;
+  if (/^https?:\/\/\S+$/i.test(s) && s.length <= 2048) return null;
+  return 'Unsupported image format';
+}
 
 async function admins() {
   const rows = await must(db().from('users').select('id').eq('role', 'admin'));
@@ -198,6 +207,22 @@ async function handle(req, { params }) {
       await must(sb.from('reminders').insert({ id: uid(), user_id: me.id, text: String(body.text).trim(), remind_at: Number(body.at), fired: false }));
     } else if (route === 'reminder/delete') {
       await must(sb.from('reminders').delete().eq('id', body.id).eq('user_id', me.id));
+    } else if (route === 'profile/update') {
+      const patch = {};
+      if (body.name !== undefined) {
+        if (!admin) return err('Only an admin can change your name', 403);
+        const name = String(body.name || '').trim();
+        if (!name) return err('Name is required');
+        if (name.length > 80) return err('Name is too long');
+        patch.name = name;
+      }
+      if (body.avatar !== undefined) {
+        const avErr = avatarError(body.avatar);
+        if (avErr) return err(avErr);
+        patch.avatar = body.avatar ? String(body.avatar) : null;
+      }
+      if (!Object.keys(patch).length) return err('Nothing to update');
+      await must(sb.from('users').update(patch).eq('id', me.id));
     } else if (!admin) return err('Forbidden', 403);
     else if (route === 'employee/create') {
       const email = String(body.email || '').trim().toLowerCase();
@@ -205,6 +230,30 @@ async function handle(req, { params }) {
       const existing = await must(sb.from('users').select('id').eq('email', email).maybeSingle());
       if (existing) return err('That email already exists');
       await must(sb.from('users').insert({ id: uid(), name: String(body.name).trim(), email, password: hash(String(body.password)), role: 'employee', last_seen: 0, created_at: now }));
+    } else if (route === 'employee/update') {
+      const u = await must(sb.from('users').select('*').eq('id', body.id).maybeSingle());
+      if (!u) return err('Employee not found', 404);
+      if (u.role === 'admin') return err('Admins edit their own profile');
+      const name = String(body.name ?? u.name).trim();
+      const email = String(body.email ?? u.email).trim().toLowerCase();
+      if (!name) return err('Name is required');
+      if (name.length > 80) return err('Name is too long');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err('Enter a valid email');
+      if (email !== u.email) {
+        const dup = await must(sb.from('users').select('id').eq('email', email).maybeSingle());
+        if (dup) return err('That email already exists');
+      }
+      const patch = { name, email };
+      if (body.password) {
+        if (String(body.password).length < 6) return err('Password must be at least 6 characters');
+        patch.password = hash(String(body.password));
+      }
+      if (body.avatar !== undefined) {
+        const avErr = avatarError(body.avatar);
+        if (avErr) return err(avErr);
+        patch.avatar = body.avatar ? String(body.avatar) : null;
+      }
+      await must(sb.from('users').update(patch).eq('id', u.id));
     } else if (route === 'employee/delete') {
       const teams = await must(sb.from('teams').select('id,members').contains('members', [body.id]));
       for (const t of teams) {
@@ -271,7 +320,11 @@ async function handle(req, { params }) {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error(e);
-    return err(e.message || 'Server error', 500);
+    const msg = e.message || '';
+    if (/Could not find the 'avatar' column|column users\.avatar does not exist|avatar.*schema cache/i.test(msg)) {
+      return err('The users.avatar column is missing. Run this in the Supabase SQL Editor: alter table public.users add column if not exists avatar text; notify pgrst, \'reload schema\'; Then try again.', 500);
+    }
+    return err(msg || 'Server error', 500);
   }
 }
 export { handle as GET, handle as POST };
