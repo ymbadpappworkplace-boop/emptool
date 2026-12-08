@@ -7,7 +7,7 @@ create table if not exists public.users (
   id          text primary key,
   name        text not null,
   email       text not null unique,
-  password    text not null,                      -- sha256(password) hex
+  password    text not null,                      -- scrypt$N$r$p$salt$hash (legacy sha256 hex is upgraded on login)
   role        text not null default 'employee' check (role in ('admin', 'employee')),
   avatar      text,                               -- data:image/... URL, or null
   last_seen   bigint not null default 0,
@@ -49,9 +49,13 @@ create table if not exists public.reports (
   id          text primary key,
   user_id     text not null,
   task_id     text,
+  title       text not null default '',
   body        text not null,
   created_at  bigint not null
 );
+
+-- Existing projects: reports gained a title.
+alter table public.reports add column if not exists title text not null default '';
 
 -- Leave requests ----------------------------------------------------------
 create table if not exists public.leaves (
@@ -128,6 +132,50 @@ create index if not exists reminders_due_idx on public.reminders (fired, remind_
 create index if not exists meetings_due_idx on public.meetings (soon, meet_at);
 create index if not exists teams_members_idx on public.teams using gin (members);
 create index if not exists meetings_attendees_idx on public.meetings using gin (attendees);
+
+-- Length limits ------------------------------------------------------------
+-- The app validates these before writing; the database enforces them too, as
+-- a last line of defence. Safe to re-run. A limit is skipped (with a notice)
+-- if existing rows already break it, so old data never blocks updates.
+do $$
+declare
+  lim      record;
+  too_long boolean;
+begin
+  for lim in
+    select * from (values
+      ('users',         'name',        40),
+      ('users',         'email',       40),
+      ('teams',         'name',        40),
+      ('tasks',         'title',       150),
+      ('tasks',         'description', 750),
+      ('reports',       'title',       150),
+      ('reports',       'body',        750),
+      ('announcements', 'title',       150),
+      ('announcements', 'body',        750),
+      ('leaves',        'reason',      750),
+      ('reminders',     'text',        150),
+      ('meetings',      'title',       150),
+      ('meetings',      'link',        2048)
+    ) as t(tbl, col, max_len)
+  loop
+    if exists (
+      select 1 from pg_constraint
+      where conname = lim.tbl || '_' || lim.col || '_len'
+        and conrelid = ('public.' || lim.tbl)::regclass
+    ) then
+      continue;
+    end if;
+    execute format('select exists (select 1 from public.%I where char_length(%I) > %s)', lim.tbl, lim.col, lim.max_len)
+      into too_long;
+    if too_long then
+      raise notice 'Skipped %.% limit (%): existing rows are longer.', lim.tbl, lim.col, lim.max_len;
+    else
+      execute format('alter table public.%I add constraint %I check (char_length(%I) <= %s)',
+        lim.tbl, lim.tbl || '_' || lim.col || '_len', lim.col, lim.max_len);
+    end if;
+  end loop;
+end $$;
 
 -- Lock the tables down. The app uses the service-role key, which bypasses RLS.
 -- Add explicit policies later if you want browser/anon access.

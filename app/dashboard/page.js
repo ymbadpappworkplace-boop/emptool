@@ -1,10 +1,11 @@
 'use client';
 import { useState } from 'react';
-import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ymd, ago, localInput, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, ProfileEditor } from '@/lib/client';
+import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell } from '@/lib/client';
+import { ProfileEditor } from '@/components/profile-editor';
+import { ReportForm, LeaveForm, ReminderForm } from '@/components/employee-forms';
 
 export default function Employee() {
   const { s, act, toasts, logout } = useApp('employee'); const [tab, setTab] = useState('home');
-  const [rep, setRep] = useState({ text: '', taskId: '' }); const [lv, setLv] = useState({ reason: '', from: '', to: '' }); const [rm, setRm] = useState({ text: '', at: '' });
   useTick();
   const running = s?.tasks.find((t) => t.sessions.some((x) => !x.e));
   useIdle(!!running, act);
@@ -26,7 +27,7 @@ export default function Employee() {
     return (
       <div className={'tcard ' + (live ? 'run' : '')}>
         <div className="row sp wrap"><strong>{t.title}</strong><span className={'chip ' + t.priority}>{t.priority}</span></div>
-        {t.description && <div className="sub" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
+        {t.description && <div className="sub prose" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
         <div className="row wrap" style={{ margin: '10px 0' }}>{tm && <span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}<span className="tag">{t.due ? 'Due ' + dateStr(new Date(t.due)) : 'No deadline'}</span><span className="tag" style={{ '--c': '#2EE59D' }}>{hm(workedMs([t], now))} worked</span></div>
         {t.status !== 'done' && <div className="row">
           {!live && <button className="btn gr sm" onClick={() => act('task/start', { id: t.id }, 'Task started')}><Icon n="play" size={12} /> {t.sessions.length ? 'Continue' : 'Start'}</button>}
@@ -35,10 +36,10 @@ export default function Employee() {
       </div>
     );
   };
-  const Meet = ({ m }) => { const d = new Date(m.at); return (
+  const Meet = ({ m }) => { const d = new Date(m.at), link = safeUrl(m.link); return (
     <div className="meet"><div className="cal"><small>{d.toLocaleString([], { month: 'short' }).toUpperCase()}</small><b>{d.getDate()}</b></div>
       <div style={{ flex: 1 }}><strong>{m.title}</strong><div className="sub" style={{ margin: 0, fontSize: 12 }}>{dt(m.at)} · {m.duration} min{m.teamId && teamOf(m.teamId) ? ' · ' + teamOf(m.teamId).name : ''}</div></div>
-      {m.link && <a className="btn sm" href={m.link} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>Join</a>}</div>); };
+      {link && <a className="btn sm" href={link} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>Join</a>}</div>); };
   const ev = events(tasks, breaks, d0, now), C = 2 * Math.PI * 80;
 
   return (
@@ -72,7 +73,7 @@ export default function Employee() {
             <div><div className="card"><h2>Your day</h2><DayBar tasks={tasks} breaks={breaks} now={now} day={now} /></div>
               <h2>Up next</h2>{sorted.filter((t) => t.status !== 'done').slice(0, 3).map((t) => <TaskCard key={t.id} t={t} />)}
               {!tasks.some((t) => t.status !== 'done') && <div className="empty">Nothing assigned yet.</div>}</div>
-            <div><div className="card"><h2>Announcements</h2>{[...announcements].reverse().slice(0, 3).map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong><p>{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements.</div>}</div>
+            <div><div className="card"><h2>Announcements</h2>{[...announcements].reverse().slice(0, 3).map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong><p className="prose clamp">{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements.</div>}</div>
               <div className="card"><h2>Upcoming meetings</h2>{upcoming.slice(0, 3).map((m) => <Meet key={m.id} m={m} />)}{!upcoming.length && <div className="empty">No meetings scheduled.</div>}</div></div>
           </div></>}
 
@@ -90,27 +91,16 @@ export default function Employee() {
           : <div className="empty">You haven’t been added to a team yet.</div>)}
 
         {tab === 'meetings' && <div className="grid g2"><div><h2>Meetings</h2>{upcoming.map((m) => <Meet key={m.id} m={m} />)}{!upcoming.length && <div className="empty">No upcoming meetings.</div>}</div>
-          <div><h2>Announcements</h2>{[...announcements].reverse().map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong>{a.teamId && <span className="tag" style={{ '--c': teamOf(a.teamId)?.color, marginLeft: 8 }}>{teamOf(a.teamId)?.name}</span>}<p>{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements yet.</div>}</div></div>}
+          <div><h2>Announcements</h2>{[...announcements].reverse().map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong>{a.teamId && <span className="tag" style={{ '--c': teamOf(a.teamId)?.color, marginLeft: 8 }}>{teamOf(a.teamId)?.name}</span>}<p className="prose">{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements yet.</div>}</div></div>}
 
-        {tab === 'reminders' && <div className="grid g2"><div className="card"><h2>New reminder</h2>
-          <label>What should I remind you about?</label><input value={rm.text} onChange={(e) => setRm({ ...rm, text: e.target.value })} placeholder="Send the design files to Nimal" />
-          <label>When</label><input type="datetime-local" min={localInput(now)} value={rm.at} onChange={(e) => setRm({ ...rm, at: e.target.value })} />
-          <div className="row wrap" style={{ marginBottom: 12 }}>{[['In 15 min', 15], ['In 1 hour', 60], ['Tomorrow 9am', -1]].map(([l, m]) => <button key={l} className="btn ghost sm" onClick={() => { const t = m > 0 ? now + m * 6e4 : new Date(new Date(now + 864e5).setHours(9, 0, 0, 0)).getTime(); setRm({ ...rm, at: localInput(t) }); }}>{l}</button>)}</div>
-          <button className="btn" onClick={async () => (await act('reminder/create', { text: rm.text, at: new Date(rm.at).getTime() }, 'Reminder set')) && setRm({ text: '', at: '' })}>Set reminder</button></div>
+        {tab === 'reminders' && <div className="grid g2"><ReminderForm act={act} now={now} />
           <div><h2>Your reminders</h2>{[...reminders].sort((a, b) => a.at - b.at).map((r) => <div className="tcard row sp" key={r.id}><div className="row"><span className="kico" style={{ '--c': r.fired ? '#8C97C8' : '#FFB547' }}><Icon n="alarm" size={16} /></span><div><strong>{r.text}</strong><div className="sub" style={{ margin: 0, fontSize: 12 }}>{dt(r.at)} {r.fired && '· done'}</div></div></div><button className="ico" onClick={() => act('reminder/delete', { id: r.id })}><Icon n="trash" /></button></div>)}{!reminders.length && <div className="empty">No reminders yet.</div>}</div></div>}
 
-        {tab === 'report' && <><div className="card"><label>Related task (optional)</label>
-          <select value={rep.taskId} onChange={(e) => setRep({ ...rep, taskId: e.target.value })}><option value="">General update</option>{tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
-          <label>What did you do?</label><textarea rows={4} value={rep.text} onChange={(e) => setRep({ ...rep, text: e.target.value })} placeholder="Finished the login screen, fixed two bugs…" />
-          <button className="btn" onClick={async () => (await act('report/create', rep, 'Report sent')) && setRep({ text: '', taskId: '' })}>Send report</button></div>
-          {[...s.reports].reverse().map((r) => <div key={r.id} className="tcard"><small style={{ color: 'var(--mu)' }}>{dt(r.createdAt)}{r.taskId && ' · ' + (tasks.find((t) => t.id === r.taskId)?.title || '')}</small><p style={{ marginTop: 6, lineHeight: 1.5 }}>{r.text}</p></div>)}</>}
+        {tab === 'report' && <><ReportForm act={act} tasks={tasks} />
+          {[...s.reports].reverse().map((r) => <div key={r.id} className="tcard"><small style={{ color: 'var(--mu)' }}>{dt(r.createdAt)}{r.taskId && ' · ' + (tasks.find((t) => t.id === r.taskId)?.title || '')}</small>{r.title && <h3 style={{ marginTop: 6 }}>{r.title}</h3>}<p className="prose" style={{ marginTop: 6 }}>{r.text}</p></div>)}</>}
 
-        {tab === 'leave' && <><div className="card"><div className="grid g2" style={{ gap: 12 }}>
-          <div><label>From</label><input type="date" min={ymd(now)} value={lv.from} onChange={(e) => setLv({ ...lv, from: e.target.value })} /></div>
-          <div><label>To</label><input type="date" min={lv.from || ymd(now)} value={lv.to} onChange={(e) => setLv({ ...lv, to: e.target.value })} /></div></div>
-          <label>Reason</label><textarea rows={3} value={lv.reason} onChange={(e) => setLv({ ...lv, reason: e.target.value })} />
-          <button className="btn" onClick={async () => (await act('leave/create', lv, 'Leave request sent')) && setLv({ reason: '', from: '', to: '' })}>Submit request</button></div>
-          {[...s.leaves].reverse().map((l) => <div key={l.id} className="tcard row sp wrap"><div><strong>{l.from} → {l.to}</strong><div className="sub" style={{ margin: 0 }}>{l.reason}</div></div><span className={'chip ' + l.status}>{l.status}</span></div>)}
+        {tab === 'leave' && <><LeaveForm act={act} now={now} />
+          {[...s.leaves].reverse().map((l) => <div key={l.id} className="tcard row sp wrap"><div><strong>{l.from} → {l.to}</strong><div className="sub prose" style={{ margin: 0 }}>{l.reason}</div></div><span className={'chip ' + l.status}>{l.status}</span></div>)}
           {!s.leaves.length && <div className="empty">No leave requests yet.</div>}</>}
 
         {tab === 'profile' && <div className="grid g2">

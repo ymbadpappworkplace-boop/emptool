@@ -3,9 +3,9 @@
 import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
+import { supabaseCredentials } from '../lib/env.mjs';
 
-const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const { url, key } = supabaseCredentials();
 if (!url || !key) {
   console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local first.');
   process.exit(1);
@@ -51,7 +51,7 @@ const run = async () => {
   })));
 
   await up('reports', (d.reports || []).map((r) => ({
-    id: r.id, user_id: r.userId, task_id: r.taskId || null, body: r.text, created_at: r.createdAt,
+    id: r.id, user_id: r.userId, task_id: r.taskId || null, title: r.title || '', body: r.text, created_at: r.createdAt,
   })));
 
   await up('leaves', (d.leaves || []).map((l) => ({

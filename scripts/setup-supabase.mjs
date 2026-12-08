@@ -8,29 +8,10 @@ import crypto from 'crypto';
 import readline from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { createClient } from '@supabase/supabase-js';
+import { keyKind, supabaseCredentials, SUPABASE_URL_RE } from '../lib/env.mjs';
+import { arg, askHidden, checkEmail, exitWith, resolvePasswordHash } from './cli.mjs';
 
 const envFile = path.join(process.cwd(), '.env.local');
-const hash = (p) => crypto.createHash('sha256').update(p).digest('hex');
-
-const args = process.argv.slice(2);
-const arg = (name) => {
-  const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : null;
-};
-
-function keyKind(key) {
-  if (!key) return 'missing';
-  if (key.startsWith('sb_secret_')) return 'secret';
-  if (key.startsWith('sb_publishable_')) return 'publishable';
-  const parts = key.split('.');
-  if (parts.length === 3) {
-    try {
-      return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).role || 'jwt';
-    } catch { return 'jwt'; }
-  }
-  return 'unknown';
-}
-
 function readEnv() {
   const out = {};
   if (!fs.existsSync(envFile)) return out;
@@ -52,38 +33,14 @@ function writeEnv(values) {
   fs.writeFileSync(envFile, lines.join('\n') + '\n');
 }
 
-function askHidden(prompt) {
-  return new Promise((resolve) => {
-    stdout.write(prompt);
-    stdin.resume();
-    stdin.setRawMode?.(true);
-    stdin.setEncoding('utf8');
-    let value = '';
-    const cleanup = () => {
-      stdin.setRawMode?.(false);
-      stdin.pause();
-      stdin.off('data', onData);
-    };
-    const onData = (ch) => {
-      if (ch === '\r' || ch === '\n' || ch === '\u0004') {
-        cleanup(); stdout.write('\n'); resolve(value.trim());
-      } else if (ch === '\u0003') {
-        cleanup(); stdout.write('\n'); process.exit(1);
-      } else if (ch === '\u007f' || ch === '\b') {
-        value = value.slice(0, -1);
-      } else if (ch >= ' ') {
-        value += ch;
-      }
-    };
-    stdin.on('data', onData);
-  });
-}
-
 const run = async () => {
   const existing = readEnv();
-  let url = arg('--url') || process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || existing.SUPABASE_URL || existing.NEXT_PUBLIC_SUPABASE_URL || '';
-  let key = arg('--key') || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY || existing.SUPABASE_SERVICE_ROLE_KEY || existing.SUPABASE_SECRET_KEY || '';
+  const fromEnv = supabaseCredentials(process.env);
+  const fromFile = supabaseCredentials(existing);
+  let url = arg('--url') || fromEnv.url || fromFile.url;
+  let key = arg('--key') || fromEnv.key || fromFile.key;
   let authSecret = existing.AUTH_SECRET || process.env.AUTH_SECRET || '';
+  if (authSecret.length < 32) authSecret = '';
 
   if (!url || !key) {
     const rl = readline.createInterface({ input: stdin, output: stdout });
@@ -92,25 +49,16 @@ const run = async () => {
     }
     rl.close();
     if (!key) {
-      key = await askHidden('Service role key (input hidden): ');
+      key = (await askHidden('Service role key (input hidden): ')).trim();
     }
   }
 
   url = url.trim().replace(/\/+$/, '');
-  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) {
-    console.error('\nThat does not look like a Supabase project URL. Expected https://xxxx.supabase.co (no /rest/v1).');
-    process.exit(1);
-  }
+  if (!SUPABASE_URL_RE.test(url)) exitWith('That does not look like a Supabase project URL. Expected https://xxxx.supabase.co (no /rest/v1).');
 
   const kind = keyKind(key);
-  if (kind === 'publishable' || kind === 'anon') {
-    console.error('\nThat is the anon/publishable key. The app needs the service_role key (Project Settings → API → service_role).');
-    process.exit(1);
-  }
-  if (!['service_role', 'secret', 'unknown'].includes(kind)) {
-    console.error(`\nUnrecognised Supabase key type: ${kind}`);
-    process.exit(1);
-  }
+  if (kind === 'publishable' || kind === 'anon') exitWith('That is the anon/publishable key. The app needs the service_role key (Project Settings → API → service_role).');
+  if (!['service_role', 'secret', 'unknown'].includes(kind)) exitWith(`Unrecognised Supabase key type: ${kind}`);
 
   if (!authSecret) authSecret = crypto.randomBytes(32).toString('hex');
   writeEnv({
@@ -149,47 +97,29 @@ const run = async () => {
   const existingAdmin = data.find((u) => u.role === 'admin');
   if (!existingAdmin) {
     let adminEmail = (process.env.ADMIN_EMAIL || existing.ADMIN_EMAIL || '').trim();
-    let adminPassword = process.env.ADMIN_PASSWORD || existing.ADMIN_PASSWORD || '';
-    let adminPasswordHash = process.env.ADMIN_PASSWORD_HASH || existing.ADMIN_PASSWORD_HASH || '';
-
     if (!adminEmail) {
       const rl = readline.createInterface({ input: stdin, output: stdout });
       adminEmail = (await rl.question('Admin email [admin@futuregen.com]: ')).trim() || 'admin@futuregen.com';
       rl.close();
     }
+    adminEmail = checkEmail(adminEmail);
 
-    if (!adminPasswordHash) {
-      if (!adminPassword) {
-        adminPassword = await askHidden('Admin password (hidden): ');
-        const confirm = await askHidden('Confirm admin password: ');
-        if (adminPassword !== confirm) {
-          console.error('\nPasswords do not match.');
-          process.exit(1);
-        }
-      }
-      if (adminPassword.length < 8) {
-        console.error('\nUse at least 8 characters for the admin password.');
-        process.exit(1);
-      }
-      adminPasswordHash = hash(adminPassword);
-    } else if (!/^[a-f0-9]{64}$/i.test(adminPasswordHash)) {
-      console.error('\nADMIN_PASSWORD_HASH must be a 64-character SHA-256 hex string.');
-      process.exit(1);
-    }
+    const password = await resolvePasswordHash({
+      password: process.env.ADMIN_PASSWORD || existing.ADMIN_PASSWORD,
+      passwordHash: process.env.ADMIN_PASSWORD_HASH || existing.ADMIN_PASSWORD_HASH,
+      prompt: 'Admin password (hidden): ',
+    });
 
     const { error: seedError } = await sb.from('users').insert({
-      id: crypto.randomBytes(5).toString('hex'),
+      id: crypto.randomBytes(8).toString('hex'),
       name: 'Admin',
-      email: adminEmail.toLowerCase(),
-      password: adminPasswordHash,
+      email: adminEmail,
+      password,
       role: 'admin',
       last_seen: 0,
       created_at: Date.now(),
     });
-    if (seedError) {
-      console.error(`\nCould not create the admin user: ${seedError.message}`);
-      process.exit(1);
-    }
+    if (seedError) exitWith(`Could not create the admin user: ${seedError.message}`);
     console.log(`Created admin: ${adminEmail}`);
   } else {
     console.log(`Admin user found: ${existingAdmin.email}`);
@@ -202,7 +132,4 @@ const run = async () => {
   console.log('Start the app with: npm run dev');
 };
 
-run().catch((e) => {
-  console.error(e.message);
-  process.exit(1);
-});
+run().catch((e) => exitWith(e.message));
