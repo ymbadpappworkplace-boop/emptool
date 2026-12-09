@@ -64,7 +64,7 @@ All forms share one set of rules in `lib/validation.js`. The browser uses them f
 | --- | --- |
 | Person name, team name | 40 characters |
 | Email | 40 characters, valid format, stored lowercase |
-| Password | 8–128 characters |
+| Password | 8–15 characters |
 | Report title / announcement title / task title / meeting title | 150 characters |
 | Report details / announcement message / task description / leave reason | 750 characters |
 | Reminder | 150 characters |

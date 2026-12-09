@@ -170,7 +170,7 @@ const publicRoutes = {
   async login({ sb, body, now, req }) {
     const email = normalize(FIELDS.email, body.email);
     const password = typeof body.password === 'string' ? body.password : '';
-    if (!email || !password || email.length > 254 || password.length > LIMITS.passwordMax) fail('Wrong email or password', 401);
+    if (!email || !password || email.length > LIMITS.email || password.length > LIMITS.passwordMax) fail('Wrong email or password', 401);
 
     const key = `${clientIp(req)}|${email}`;
     const wait = loginBlocked(key);

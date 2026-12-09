@@ -18,7 +18,7 @@ export function exitWith(message) {
 // Same limits the app enforces (see lib/validation.js).
 export const EMAIL_MAX = 40;
 export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 128;
+export const PASSWORD_MAX = 15; // keep in step with LIMITS.passwordMax in lib/validation.js
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function checkEmail(email) {
