@@ -1,9 +1,9 @@
 'use client';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api } from '@/lib/client';
+import { api, Icon, KindIcon } from '@/lib/client';
 export default function Login() {
-  const r = useRouter(); const [f, setF] = useState({ email: '', password: '' }); const [e, setE] = useState(''); const [b, setB] = useState(false);
+  const r = useRouter(); const [f, setF] = useState({ email: '', password: '' }); const [e, setE] = useState(''); const [b, setB] = useState(false); const [show, setShow] = useState(false);
   const go = async (ev) => {
     ev.preventDefault(); setB(true); setE('');
     try { const j = await api('login', f); r.replace(j.user.role === 'admin' ? '/admin' : '/dashboard'); } catch (x) { setE(x.message); setB(false); }
@@ -11,18 +11,31 @@ export default function Login() {
   return (
     <div className="login">
       <div className="art"><div className="orb" />
-        <div className="brand" style={{ padding: 0, marginBottom: 40 }}><img className="logo" src="/logo.jpeg" alt="" />FutureGen Flow</div>
-        <h1>Know who is working, on what, and for how long.</h1>
+        <div className="brand"><img className="logo" src="/logo.jpeg" alt="" /><span>FutureGen Flow</span></div>
+        <h1>Know who is working, on what, <em>and for how long.</em></h1>
         <p>Start a task, the clock follows you. Step out for lunch, it pauses. Come back, it picks up where you left off.</p>
+        <div className="feats">
+          <span><Icon n="zap" size={14} />Live timers</span>
+          <span><Icon n="moon" size={14} />Idle detection</span>
+          <span><Icon n="board" size={14} />Kanban board</span>
+          <span><Icon n="chart" size={14} />Team insights</span>
+        </div>
+        <div className="float f1" aria-hidden="true"><KindIcon k="task" /><div><small>Current session</small><b>02:14:36</b></div></div>
+        <div className="float f2" aria-hidden="true"><KindIcon k="team" /><div><small>Team online</small><b>8 / 10</b></div></div>
+        <div className="float f3" aria-hidden="true"><KindIcon k="meeting" /><div><small>Stand-up</small><b>in 5 min</b></div></div>
       </div>
       <div className="formwrap">
         <form onSubmit={go}>
-          <h2 style={{ fontSize: 24, marginBottom: 6 }}>Sign in</h2>
-          <p className="sub" style={{ marginBottom: 22 }}>Use the email and password your admin gave you.</p>
-          <label>Email</label><input type="email" required value={f.email} onChange={(x) => setF({ ...f, email: x.target.value })} placeholder="kasun@futuregen.com" />
-          <label>Password</label><input type="password" required value={f.password} onChange={(x) => setF({ ...f, password: x.target.value })} />
-          {e && <div className="err">{e}</div>}
-          <button className="btn" style={{ width: '100%' }} disabled={b}>{b ? 'Signing in…' : 'Sign in'}</button>
+          <h2>Welcome back</h2>
+          <p className="sub" style={{ marginBottom: 24 }}>Sign in with the email and password your admin gave you.</p>
+          <label htmlFor="email">Email</label>
+          <div className="inwrap"><Icon n="mail" size={16} /><input id="email" type="email" autoComplete="email" required value={f.email} onChange={(x) => setF({ ...f, email: x.target.value })} placeholder="you@company.com" /></div>
+          <label htmlFor="password">Password</label>
+          <div className="inwrap"><Icon n="lock" size={16} /><input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" required value={f.password} onChange={(x) => setF({ ...f, password: x.target.value })} placeholder="••••••••" style={{ paddingRight: 44 }} />
+            <button type="button" className="ico" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(!show)}><Icon n={show ? 'eyeoff' : 'eye'} size={16} /></button></div>
+          {e && <div className="err" key={e + b}>{e}</div>}
+          <button className="btn" disabled={b}>{b ? 'Signing in…' : <>Sign in <Icon n="play" size={11} /></>}</button>
+          <div className="secure"><Icon n="shield" size={13} />Encrypted session · auto sign-out after 7 days</div>
         </form>
       </div>
     </div>

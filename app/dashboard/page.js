@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell } from '@/lib/client';
+import { useApp, useTick, useIdle, clock, hm, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm } from '@/components/employee-forms';
 
@@ -9,7 +9,7 @@ export default function Employee() {
   useTick();
   const running = s?.tasks.find((t) => t.sessions.some((x) => !x.e));
   useIdle(!!running, act);
-  if (!s) return <div className="main">Loading…</div>;
+  if (!s) return <Loader />;
   const now = Date.now() + s.skew, d0 = dayStart(now), { me, tasks, breaks, teams, users, meetings, announcements, reminders } = s;
   const onBreak = breaks.find((b) => !b.e), idle = onBreak?.type === 'idle';
   const todayWork = workedMs(tasks, now, d0), todayBreak = breakMs(breaks.filter((b) => b.type !== 'idle'), now, d0), todayIdle = breakMs(breaks.filter((b) => b.type === 'idle'), now, d0);
@@ -47,7 +47,7 @@ export default function Employee() {
       <Shell brand="FutureGen Flow" nav={nav} tab={tab} setTab={setTab} me={me} logout={logout} notifs={s.notifs} act={act} now={now} title={titles[tab][0]} sub={titles[tab][1]} toasts={toasts}>
         {tab === 'home' && <>
           <div className="card hero">
-            <div className="ring">
+            <div className={'ring ' + (running ? 'live' : '')}>
               <svg width="190" height="190" viewBox="0 0 190 190"><defs><linearGradient id="g"><stop offset="0" stopColor="#2EE59D" /><stop offset="1" stopColor="#4CC9F0" /></linearGradient></defs>
                 <circle className="bg" cx="95" cy="95" r="80" /><circle className="fg" cx="95" cy="95" r="80" strokeDasharray={C} strokeDashoffset={C * (1 - Math.min(1, todayWork / (8 * 36e5)))} /></svg>
               <div className="in"><div><div className={'timer ' + (running ? 'go' : onBreak ? 'pz' : '')}>{clock(running ? now - sessStart : onBreak ? now - onBreak.s : 0)}</div><small>{running ? 'current session' : onBreak ? (idle ? 'idle' : onBreak.type) : 'not running'}</small></div></div>
@@ -64,10 +64,10 @@ export default function Employee() {
             </div>
           </div>
           <div className="grid g4" style={{ marginBottom: 20 }}>
-            <div className="stat" style={{ '--c': 'var(--gr)' }}><span>Worked today</span><b>{hm(todayWork)}</b></div>
-            <div className="stat" style={{ '--c': 'var(--am)' }}><span>Breaks</span><b>{hm(todayBreak)}</b></div>
-            <div className="stat" style={{ '--c': 'var(--rd)' }}><span>Idle time</span><b>{hm(todayIdle)}</b></div>
-            <div className="stat" style={{ '--c': 'var(--pk)' }}><span>Tasks done</span><b>{tasks.filter((t) => t.status === 'done').length}/{tasks.length}</b></div>
+            <Stat label="Worked today" value={hm(todayWork)} icon="clock" c="var(--gr)" hint={`${Math.min(100, Math.round((todayWork / (8 * 36e5)) * 100))}% of an 8h day`} />
+            <Stat label="Breaks" value={hm(todayBreak)} icon="coffee" c="var(--am)" hint="Lunch + short breaks" />
+            <Stat label="Idle time" value={hm(todayIdle)} icon="moon" c="var(--rd)" hint="Auto-paused" />
+            <Stat label="Tasks done" value={`${tasks.filter((t) => t.status === 'done').length}/${tasks.length}`} icon="check" c="var(--pk)" hint="All time" />
           </div>
           <div className="grid g2">
             <div><div className="card"><h2>Your day</h2><DayBar tasks={tasks} breaks={breaks} now={now} day={now} /></div>

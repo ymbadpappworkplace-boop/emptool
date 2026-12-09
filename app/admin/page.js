@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useApp, useTick, hm, hrs, dayStart, time, dt, dateStr, ymd, ago, toCsv, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell } from '@/lib/client';
+import { useApp, useTick, hm, hrs, dayStart, time, dt, dateStr, ymd, ago, toCsv, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { MemberPicker } from '@/components/form';
 import { ProfileEditor } from '@/components/profile-editor';
 import { EmployeeForm, TeamForm, TaskForm, MeetingForm, AnnouncementForm } from '@/components/admin-forms';
@@ -8,7 +8,7 @@ import { EmployeeForm, TeamForm, TaskForm, MeetingForm, AnnouncementForm } from 
 export default function Admin() {
   const { s, act, toasts, logout, flash } = useApp('admin'); useTick(5000);
   const [tab, setTab] = useState('overview'); const [sel, setSel] = useState(null); const [day, setDay] = useState(null);
-  if (!s) return <div className="main">Loading…</div>;
+  if (!s) return <Loader />;
   const now = Date.now() + s.skew, d0 = dayStart(now), { users, tasks, breaks, reports, leaves, teams, announcements, meetings } = s;
   const U = (id) => users.find((u) => u.id === id), T = (id) => teams.find((t) => t.id === id);
   const mtk = (id) => tasks.filter((t) => t.assignee === id), mbr = (id) => breaks.filter((b) => b.userId === id);
@@ -35,10 +35,10 @@ export default function Admin() {
       <Shell brand="FutureGen Admin" nav={nav} tab={tab} setTab={setTab} me={s.me} logout={logout} notifs={s.notifs} act={act} now={now} title={titles[tab][0]} sub={titles[tab][1]} toasts={toasts}>
         {tab === 'overview' && <>
           <div className="grid g4" style={{ marginBottom: 20 }}>
-            <div className="stat" style={{ '--c': 'var(--gr)' }}><span>Online now</span><b>{rows.filter((r) => r.on).length}/{users.length}</b></div>
-            <div className="stat"><span>Hours worked today</span><b>{hrs(rows.reduce((a, r) => a + r.today, 0))}h</b></div>
-            <div className="stat" style={{ '--c': 'var(--pk)' }}><span>Tasks finished</span><b>{tasks.filter((t) => t.status === 'done').length}/{tasks.length}</b></div>
-            <div className="stat" style={{ '--c': 'var(--rd)' }}><span>Idle today</span><b>{hm(rows.reduce((a, r) => a + idleOf(r.u.id, d0), 0))}</b></div>
+            <Stat label="Online now" value={`${rows.filter((r) => r.on).length}/${users.length}`} icon="users" c="var(--gr)" hint={`${rows.filter((r) => mtk(r.u.id).some((t) => t.sessions.some((x) => !x.e))).length} working right now`} />
+            <Stat label="Hours worked today" value={`${hrs(rows.reduce((a, r) => a + r.today, 0))}h`} icon="clock" c="var(--vi)" hint="Across the whole team" />
+            <Stat label="Tasks finished" value={`${tasks.filter((t) => t.status === 'done').length}/${tasks.length}`} icon="check" c="var(--pk)" hint={`${tasks.filter((t) => t.status === 'in_progress').length} in progress`} />
+            <Stat label="Idle today" value={hm(rows.reduce((a, r) => a + idleOf(r.u.id, d0), 0))} icon="moon" c="var(--rd)" hint={`${pending} leave request${pending === 1 ? '' : 's'} pending`} />
           </div>
           <div className="grid g2">
             <div className="card"><div className="row sp"><h2>Who’s here</h2><button className="btn ghost sm" onClick={exportCsv}><Icon n="dl" size={14} /> Export CSV</button></div>
@@ -96,6 +96,7 @@ export default function Admin() {
         </div>}
       </Shell>
 
+      {su && <div className="scrim" onClick={() => { setSel(null); setDay(null); }} />}
       {su && <div className="drawer">
         <div className="row sp"><div className="row"><Avatar name={su.name} avatar={su.avatar} on={isOnline(su, now)} size={52} /><div><h2 style={{ fontSize: 22, margin: 0 }}>{su.name}</h2><div className="sub" style={{ margin: 0 }}>{su.email}</div></div></div><button className="btn ghost sm" onClick={() => { setSel(null); setDay(null); }}>Close</button></div>
         <div className="card" style={{ marginTop: 20 }}><h2>Edit employee</h2><ProfileEditor user={su} act={act} /></div>
@@ -103,10 +104,10 @@ export default function Admin() {
         {(() => { const a = dayStart(dd), b = Math.min(a + 864e5, now), Tk = mtk(su.id), B = mbr(su.id), ev = events(Tk, B, a, b);
           return <>
             <div className="grid g4" style={{ marginBottom: 18, gridTemplateColumns: 'repeat(2,1fr)' }}>
-              <div className="stat"><span>Worked</span><b>{hm(workedMs(Tk, now, a, a + 864e5))}</b></div>
-              <div className="stat" style={{ '--c': 'var(--am)' }}><span>Breaks</span><b>{hm(breakMs(B.filter((x) => x.type !== 'idle'), now, a, a + 864e5))}</b></div>
-              <div className="stat" style={{ '--c': 'var(--rd)' }}><span>Idle</span><b>{hm(idleOf(su.id, a, a + 864e5))}</b></div>
-              <div className="stat" style={{ '--c': 'var(--pk)' }}><span>Done</span><b>{Tk.filter((t) => t.status === 'done').length}/{Tk.length}</b></div></div>
+              <Stat label="Worked" value={hm(workedMs(Tk, now, a, a + 864e5))} icon="clock" c="var(--gr)" />
+              <Stat label="Breaks" value={hm(breakMs(B.filter((x) => x.type !== 'idle'), now, a, a + 864e5))} icon="coffee" c="var(--am)" />
+              <Stat label="Idle" value={hm(idleOf(su.id, a, a + 864e5))} icon="moon" c="var(--rd)" />
+              <Stat label="Done" value={`${Tk.filter((t) => t.status === 'done').length}/${Tk.length}`} icon="check" c="var(--pk)" /></div>
             <div className="card"><DayBar tasks={Tk} breaks={B} now={now} day={dd} /></div>
             <h2>Activity</h2><div className="card">{ev.length ? <div className="tl">{ev.map((e, i) => <div key={i} className={'ev ' + e.kind}><strong>{e.title}</strong><br /><small>{time(e.at)} – {e.e ? time(e.e) : 'now'} · {hm((e.e || now) - e.at)}</small></div>)}</div> : <div className="empty">No activity on this day.</div>}</div>
             <h2>Tasks</h2>{Tk.map((t) => <div key={t.id} className="tcard row sp"><span>{t.title}</span><span className="row"><small style={{ color: 'var(--mu)' }}>{hm(workedMs([t], now))}</small><span className={'chip ' + t.status}>{t.status.replace('_', ' ')}</span></span></div>)}
