@@ -65,6 +65,7 @@ body{background:radial-gradient(900px 500px at 85% -10%,#4b36c9 0,transparent 60
 .side{padding:22px 14px;gap:4px}
 .brand span{background:linear-gradient(90deg,#fff,#b9b0ff);-webkit-background-clip:text;color:transparent}
 .brand b{box-shadow:0 8px 24px #8b7bff66}
+.brand .logo{width:32px;height:32px;border-radius:10px;object-fit:cover;flex-shrink:0}
 .side nav{display:flex;flex-direction:column;gap:3px;overflow:auto}
 .nav{display:flex;align-items:center;gap:12px;font-size:13.5px}.nav span{flex:1}
 .nav em{font-style:normal;background:var(--pk);color:#fff;border-radius:99px;font-size:11px;padding:1px 7px;font-weight:700}
@@ -77,7 +78,12 @@ body{background:radial-gradient(900px 500px at 85% -10%,#4b36c9 0,transparent 60
 .plist{max-height:420px;overflow:auto}.nitem{display:flex;gap:12px;padding:14px 16px;border-bottom:1px solid #ffffff0a;cursor:pointer}.nitem:hover{background:#ffffff08}
 .nitem.unread{background:#8b7bff14;box-shadow:inset 3px 0 var(--vi)}.nitem p{color:var(--mu);font-size:12.5px;margin:2px 0;line-height:1.4}.nitem small{color:#6d78aa;font-size:11px}
 .kico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
-.link{background:none;border:0;color:var(--vi);cursor:pointer;font-size:12px;font-weight:600}
+.link{background:none;border:0;color:var(--vi);cursor:pointer;font-size:12px;font-weight:600}.link.danger{color:var(--rd)}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.nbody{flex:1;min-width:0;overflow-wrap:anywhere}
+.nremove{align-self:flex-start;padding:6px;margin:-4px -6px 0 0;opacity:0;transition:opacity .15s}
+.nitem:hover .nremove,.nremove:focus-visible{opacity:1}
+@media (hover:none){.nremove{opacity:.7}}
 .toasts{position:fixed;top:22px;right:22px;display:flex;flex-direction:column;gap:10px;z-index:99;width:340px;max-width:92vw}
 .toast{position:static;display:flex;gap:12px;align-items:flex-start;background:#0e1430ee;backdrop-filter:blur(16px);color:var(--tx);border:1px solid var(--line);border-left:3px solid var(--gr);padding:13px 16px;border-radius:14px;box-shadow:0 16px 50px #000a;animation:slide .35s cubic-bezier(.2,.9,.3,1.2)}
 .toast.bad{background:#0e1430ee;border-left-color:var(--rd);color:var(--tx)}.toast p{color:var(--mu);font-size:12.5px;margin-top:2px}

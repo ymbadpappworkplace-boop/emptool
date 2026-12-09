@@ -266,6 +266,16 @@ const userRoutes = {
     await must(q);
   },
 
+  // Deletes one of the caller's notifications. Scoped by user_id, so an id
+  // belonging to someone else matches nothing.
+  async 'notif/remove'({ sb, me, body }) {
+    await must(sb.from('notifs').delete().eq('user_id', me.id).eq('id', requireId(body.id, 'Notification')));
+  },
+
+  async 'notif/clear'({ sb, me }) {
+    await must(sb.from('notifs').delete().eq('user_id', me.id));
+  },
+
   async 'task/start'({ sb, me, body, now }) {
     const t = await myTask(sb, me, body.id);
     if (t.status === 'done') fail('Task already finished');

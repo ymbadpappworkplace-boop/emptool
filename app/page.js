@@ -11,7 +11,7 @@ export default function Login() {
   return (
     <div className="login">
       <div className="art"><div className="orb" />
-        <div className="brand" style={{ padding: 0, marginBottom: 40 }}><b>F</b>FutureGen Flow</div>
+        <div className="brand" style={{ padding: 0, marginBottom: 40 }}><img className="logo" src="/logo.jpeg" alt="" />FutureGen Flow</div>
         <h1>Know who is working, on what, and for how long.</h1>
         <p>Start a task, the clock follows you. Step out for lunch, it pauses. Come back, it picks up where you left off.</p>
       </div>
