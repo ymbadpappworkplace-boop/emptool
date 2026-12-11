@@ -144,22 +144,38 @@ async function applyIdle(sb, u, since, now) {
 }
 
 // Background jobs piggy-backed on state polling: idle users, reminders, meetings.
-async function sweep(sb, now) {
-  const users = await must(sb.from('users').select('*').eq('role', 'employee').gt('last_seen', 0));
-  for (const u of users) if (now - Number(u.last_seen) > IDLE_MS) await applyIdle(sb, u, Number(u.last_seen), now);
+// Every poll from every user used to run these; once per SWEEP_MS per server is plenty
+// (idle is a 10-minute window, meeting alerts a 10-minute lead).
+const SWEEP_MS = 15_000;
+let lastSweep = 0;
+let sweeping = null;
+function sweep(sb, now) {
+  if (sweeping) return sweeping;
+  if (now - lastSweep < SWEEP_MS) return Promise.resolve();
+  lastSweep = now;
+  // A failed job is logged and retried on a later sweep; it must not fail the user's request.
+  sweeping = runSweep(sb, now).catch((e) => console.error('sweep failed', e)).finally(() => { sweeping = null; });
+  return sweeping;
+}
 
-  const dueReminders = await must(sb.from('reminders').select('*').eq('fired', false).lte('remind_at', now));
-  for (const r of dueReminders) {
-    await must(sb.from('reminders').update({ fired: true }).eq('id', r.id));
-    await notify(sb, [r.user_id], 'reminder', 'Reminder', r.text);
-  }
-
-  const soonMeetings = await must(sb.from('meetings').select('*').eq('soon', false).lt('meet_at', now + 10 * 60000).gt('meet_at', now - 60000));
-  for (const m of soonMeetings) {
-    await must(sb.from('meetings').update({ soon: true }).eq('id', m.id));
-    const at = new Date(Number(m.meet_at)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    await notify(sb, m.attendees, 'meeting', 'Meeting starting soon', `${m.title} at ${at}`);
-  }
+async function runSweep(sb, now) {
+  const [users, dueReminders, soonMeetings] = await Promise.all([
+    must(sb.from('users').select('*').eq('role', 'employee').gt('last_seen', 0).lt('last_seen', now - IDLE_MS)),
+    must(sb.from('reminders').select('*').eq('fired', false).lte('remind_at', now)),
+    must(sb.from('meetings').select('*').eq('soon', false).lt('meet_at', now + 10 * 60000).gt('meet_at', now - 60000)),
+  ]);
+  await Promise.all([
+    ...users.map((u) => applyIdle(sb, u, Number(u.last_seen), now)),
+    ...dueReminders.map(async (r) => {
+      await must(sb.from('reminders').update({ fired: true }).eq('id', r.id));
+      await notify(sb, [r.user_id], 'reminder', 'Reminder', r.text);
+    }),
+    ...soonMeetings.map(async (m) => {
+      await must(sb.from('meetings').update({ soon: true }).eq('id', m.id));
+      const at = new Date(Number(m.meet_at)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      await notify(sb, m.attendees, 'meeting', 'Meeting starting soon', `${m.title} at ${at}`);
+    }),
+  ]);
 }
 
 // ---- Public routes ---------------------------------------------------------
@@ -206,6 +222,17 @@ const publicRoutes = {
 
 // ---- Signed-in routes (any role) -------------------------------------------
 
+// The full role-scoped snapshot the client renders from. Returned by `state` and,
+// so a click costs one round trip instead of two, by every signed-in action.
+async function snapshot(sb, meId, now) {
+  const [me, notifs] = await Promise.all([
+    must(sb.from('users').select('*').eq('id', meId).maybeSingle()),
+    must(sb.from('notifs').select('*').eq('user_id', meId).order('created_at', { ascending: false }).limit(40)),
+  ]);
+  if (!me) fail('Not signed in', 401);
+  return me.role === 'admin' ? adminState(sb, me, now, notifs.map(mapNotif)) : employeeState(sb, me, now, notifs.map(mapNotif));
+}
+
 async function adminState(sb, me, now, notifs) {
   const [users, tasks, breaks, reports, leaves, teams, announcements, meetings] = await Promise.all([
     must(sb.from('users').select('*').neq('role', 'admin')),
@@ -217,19 +244,22 @@ async function adminState(sb, me, now, notifs) {
     must(sb.from('announcements').select('*')),
     must(sb.from('meetings').select('*')),
   ]);
-  return json({
+  return {
     me: pub(me), now, notifs, users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
     reports: reports.map(mapReport), leaves: leaves.map(mapLeave), teams: teams.map(mapTeam),
     announcements: announcements.map(mapAnnouncement), meetings: meetings.map(mapMeeting), reminders: [],
-  });
+  };
 }
 
 async function employeeState(sb, me, now, notifs) {
-  const teams = await must(sb.from('teams').select('*').contains('members', [me.id]));
-  const ids = [...new Set(teams.flatMap((t) => t.members || []))];
-  const teamIds = new Set(teams.map((t) => t.id));
-  const [users, tasks, breaks, reports, leaves, announcements, meetings, reminders] = await Promise.all([
-    ids.length ? must(sb.from('users').select('*').in('id', ids)) : [],
+  // Teammates depend on the teams query; everything else runs alongside it.
+  const teamsQ = must(sb.from('teams').select('*').contains('members', [me.id]));
+  const usersQ = teamsQ.then((teams) => {
+    const ids = [...new Set(teams.flatMap((t) => t.members || []))];
+    return ids.length ? must(sb.from('users').select('*').in('id', ids)) : [];
+  });
+  const [teams, users, tasks, breaks, reports, leaves, announcements, meetings, reminders] = await Promise.all([
+    teamsQ, usersQ,
     must(sb.from('tasks').select('*').eq('assignee', me.id)),
     must(sb.from('breaks').select('*').eq('user_id', me.id)),
     must(sb.from('reports').select('*').eq('user_id', me.id)),
@@ -238,12 +268,13 @@ async function employeeState(sb, me, now, notifs) {
     must(sb.from('meetings').select('*').contains('attendees', [me.id])),
     must(sb.from('reminders').select('*').eq('user_id', me.id)),
   ]);
-  return json({
+  const teamIds = new Set(teams.map((t) => t.id));
+  return {
     me: pub(me), now, notifs, teams: teams.map(mapTeam), users: users.map(pub),
     tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak), reports: reports.map(mapReport), leaves: leaves.map(mapLeave),
     announcements: announcements.filter((a) => !a.team_id || teamIds.has(a.team_id)).map(mapAnnouncement),
     meetings: meetings.map(mapMeeting), reminders: reminders.map(mapReminder),
-  });
+  };
 }
 
 const myTask = async (sb, me, id) => {
@@ -254,10 +285,8 @@ const myTask = async (sb, me, id) => {
 const userRoutes = {
   async state({ sb, me, now }) {
     await must(sb.from('users').update({ last_seen: now }).eq('id', me.id));
-    me.last_seen = now;
     await sweep(sb, now);
-    const notifs = (await must(sb.from('notifs').select('*').eq('user_id', me.id).order('created_at', { ascending: false }).limit(40))).map(mapNotif);
-    return me.role === 'admin' ? adminState(sb, me, now, notifs) : employeeState(sb, me, now, notifs);
+    return json(await snapshot(sb, me.id, now));
   },
 
   async 'notif/read'({ sb, me, body }) {
@@ -522,7 +551,12 @@ async function handle(req, { params }) {
 
     const handler = userRoutes[route] || (ctx.me.role === 'admin' ? adminRoutes[route] : null);
     if (!handler) fail(adminRoutes[route] ? 'Forbidden' : 'Unknown action', adminRoutes[route] ? 403 : 404);
-    return (await handler(ctx)) || json({ ok: true });
+    const res = await handler(ctx);
+    if (res) return res;
+    // Hand back the fresh snapshot so the client needn't make a second request to see the change.
+    // The action has already succeeded, so a failure here only drops the snapshot.
+    const state = await snapshot(ctx.sb, ctx.me.id, Date.now()).catch((e) => { console.error('snapshot failed', e); return null; });
+    return json(state ? { ok: true, state } : { ok: true });
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     console.error(e);

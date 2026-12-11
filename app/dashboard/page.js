@@ -22,10 +22,10 @@ export default function Employee() {
   const nav = [['home', 'Home', 'home'], ['board', 'My tasks', 'board'], ['timeline', 'Timeline', 'clock'], ['team', 'My team', 'users'], ['meetings', 'Meetings & news', 'video', upcoming.length], ['reminders', 'Reminders', 'alarm', reminders.filter((r) => !r.fired).length], ['report', 'Daily report', 'file'], ['leave', 'Leave', 'calendar'], ['profile', 'My profile', 'users']];
   const titles = { home: [`Hi ${me.name.split(' ')[0]} 👋`, running ? 'You’re in the zone — timer is running.' : onBreak ? 'Timer is paused.' : 'Pick a task to start your timer.'], board: ['My tasks', 'Everything assigned to you.'], timeline: ['Timeline', 'Your day, minute by minute.'], team: ['My team', 'Who you work with and who is online.'], meetings: ['Meetings & announcements', 'Stay in the loop.'], reminders: ['Reminders', 'Set your own nudges.'], report: ['Daily report', 'Tell the team what you got done.'], leave: ['Leave', 'Request time off and track the answer.'], profile: ['My profile', 'Update your name and photo.'] };
 
-  const TaskCard = ({ t }) => {
+  const taskCard = (t) => {
     const live = running?.id === t.id, tm = teamOf(t.teamId);
     return (
-      <div className={'tcard ' + (live ? 'run' : '')}>
+      <div key={t.id} className={'tcard ' + (live ? 'run' : '')}>
         <div className="row sp wrap"><strong>{t.title}</strong><span className={'chip ' + t.priority}>{t.priority}</span></div>
         {t.description && <div className="sub prose" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
         <div className="row wrap" style={{ margin: '10px 0' }}>{tm && <span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}<span className="tag">{t.due ? 'Due ' + dateStr(new Date(t.due)) : 'No deadline'}</span><span className="tag" style={{ '--c': '#2EE59D' }}>{hm(workedMs([t], now))} worked</span></div>
@@ -36,8 +36,8 @@ export default function Employee() {
       </div>
     );
   };
-  const Meet = ({ m }) => { const d = new Date(m.at), link = safeUrl(m.link); return (
-    <div className="meet"><div className="cal"><small>{d.toLocaleString([], { month: 'short' }).toUpperCase()}</small><b>{d.getDate()}</b></div>
+  const meet = (m) => { const d = new Date(m.at), link = safeUrl(m.link); return (
+    <div key={m.id} className="meet"><div className="cal"><small>{d.toLocaleString([], { month: 'short' }).toUpperCase()}</small><b>{d.getDate()}</b></div>
       <div style={{ flex: 1 }}><strong>{m.title}</strong><div className="sub" style={{ margin: 0, fontSize: 12 }}>{dt(m.at)} · {m.duration} min{m.teamId && teamOf(m.teamId) ? ' · ' + teamOf(m.teamId).name : ''}</div></div>
       {link && <a className="btn sm" href={link} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>Join</a>}</div>); };
   const ev = events(tasks, breaks, d0, now), C = 2 * Math.PI * 80;
@@ -52,7 +52,7 @@ export default function Employee() {
                 <circle className="bg" cx="95" cy="95" r="80" /><circle className="fg" cx="95" cy="95" r="80" strokeDasharray={C} strokeDashoffset={C * (1 - Math.min(1, todayWork / (8 * 36e5)))} /></svg>
               <div className="in"><div><div className={'timer ' + (running ? 'go' : onBreak ? 'pz' : '')}>{clock(running ? now - sessStart : onBreak ? now - onBreak.s : 0)}</div><small>{running ? 'current session' : onBreak ? (idle ? 'idle' : onBreak.type) : 'not running'}</small></div></div>
             </div>
-            <div style={{ flex: 1, minWidth: 260 }}>
+            <div style={{ flex: 1, minWidth: 'min(260px, 100%)' }}>
               <div className="sub" style={{ margin: '0 0 4px' }}>{running ? 'Working on' : 'Status'}</div>
               <h2 style={{ fontSize: 24 }}>{running ? running.title : onBreak ? (onBreak.type === 'lunch' ? 'At lunch' : idle ? 'Auto-paused (idle)' : 'On a break') : 'No task running'}</h2>
               <div className="row wrap" style={{ marginTop: 16 }}>
@@ -71,14 +71,14 @@ export default function Employee() {
           </div>
           <div className="grid g2">
             <div><div className="card"><h2>Your day</h2><DayBar tasks={tasks} breaks={breaks} now={now} day={now} /></div>
-              <h2>Up next</h2>{sorted.filter((t) => t.status !== 'done').slice(0, 3).map((t) => <TaskCard key={t.id} t={t} />)}
+              <h2>Up next</h2>{sorted.filter((t) => t.status !== 'done').slice(0, 3).map((t) => taskCard(t))}
               {!tasks.some((t) => t.status !== 'done') && <div className="empty">Nothing assigned yet.</div>}</div>
             <div><div className="card"><h2>Announcements</h2>{[...announcements].reverse().slice(0, 3).map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong><p className="prose clamp">{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements.</div>}</div>
-              <div className="card"><h2>Upcoming meetings</h2>{upcoming.slice(0, 3).map((m) => <Meet key={m.id} m={m} />)}{!upcoming.length && <div className="empty">No meetings scheduled.</div>}</div></div>
+              <div className="card"><h2>Upcoming meetings</h2>{upcoming.slice(0, 3).map(meet)}{!upcoming.length && <div className="empty">No meetings scheduled.</div>}</div></div>
           </div></>}
 
         {tab === 'board' && <div className="kan">{[['To do', (t) => t.status === 'todo'], ['In progress', (t) => ['in_progress', 'paused'].includes(t.status)], ['Done', (t) => t.status === 'done']].map(([l, f]) => (
-          <div className="kcol" key={l}><h3>{l}<span>{sorted.filter(f).length}</span></h3>{sorted.filter(f).map((t) => <TaskCard key={t.id} t={t} />)}</div>))}</div>}
+          <div className="kcol" key={l}><h3>{l}<span>{sorted.filter(f).length}</span></h3>{sorted.filter(f).map((t) => taskCard(t))}</div>))}</div>}
 
         {tab === 'timeline' && <><div className="card"><DayBar tasks={tasks} breaks={breaks} now={now} day={now} /></div>
           <div className="card"><h2>Today’s activity</h2>{ev.length ? <div className="tl">{ev.map((e, i) => <div key={i} className={'ev ' + e.kind}><strong>{e.title}</strong><br /><small>{time(e.at)} – {e.e ? time(e.e) : 'now'} · {hm((e.e || now) - e.at)}</small></div>)}</div> : <div className="empty">No activity yet today.</div>}</div>
@@ -90,7 +90,7 @@ export default function Employee() {
               <div className="member" key={m}><Avatar name={u.name} avatar={u.avatar} on={on} /><div><strong>{u.name}{u.id === me.id && ' (you)'}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{on ? 'Online now' : u.lastSeen ? 'Seen ' + ago(u.lastSeen, now) : 'Offline'}</div></div></div>); })}</div></div>))
           : <div className="empty">You haven’t been added to a team yet.</div>)}
 
-        {tab === 'meetings' && <div className="grid g2"><div><h2>Meetings</h2>{upcoming.map((m) => <Meet key={m.id} m={m} />)}{!upcoming.length && <div className="empty">No upcoming meetings.</div>}</div>
+        {tab === 'meetings' && <div className="grid g2"><div><h2>Meetings</h2>{upcoming.map(meet)}{!upcoming.length && <div className="empty">No upcoming meetings.</div>}</div>
           <div><h2>Announcements</h2>{[...announcements].reverse().map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong>{a.teamId && <span className="tag" style={{ '--c': teamOf(a.teamId)?.color, marginLeft: 8 }}>{teamOf(a.teamId)?.name}</span>}<p className="prose">{a.body}</p><small style={{ color: '#6d78aa' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements yet.</div>}</div></div>}
 
         {tab === 'reminders' && <div className="grid g2"><ReminderForm act={act} now={now} />
