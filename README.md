@@ -52,11 +52,35 @@ npm run admin:password
 
 For automation, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (or `ADMIN_PASSWORD_HASH`) in `.env.local` before running `db:setup` / `admin:password`. Remove `ADMIN_PASSWORD` afterwards.
 
+### DGM account
+
+There is one DGM (Deputy General Manager) account, with its own sign-in like the admin's. It is not created or edited in the admin page. Create it, or later change its email, name or password, with:
+```
+npm run dgm:setup -- --email dgm@futuregen.com
+```
+The script asks for the password at a hidden prompt (at least 8 characters and not a weak or common password; use 12 or more, since the DGM manages other people's work), hashes it with scrypt and signs the DGM out everywhere when an existing account changes. `--name` sets the display name. For automation, set `DGM_EMAIL`, `DGM_NAME` and `DGM_PASSWORD` (or `DGM_PASSWORD_HASH`) for that one command, and don't leave `DGM_PASSWORD` in a file. Re-run `supabase/schema.sql` first: it allows the `dgm` role and makes sure only one DGM can exist.
+
 ### Profiles & photos
 
 - Every user has **My profile** in the sidebar (employees and admins).
 - Users can change their name and upload a profile photo. Photos are resized in the browser to 256px and stored in `users.avatar` as a small data URL (no Storage bucket needed).
-- Admins can open **Employees → Details** to edit an employee's name, email, password, and photo.
+- Admins can open **Employees → Details** to edit an employee's name, email, password and photo. The DGM edits their own name and photo; their email and password change only through `npm run dgm:setup`.
+
+### Roles
+
+- **Admin** (`/admin`): manages people, teams, projects, tasks, leave, announcements and meetings.
+- **Employee** (`/dashboard`): their own tasks, timer, reports, leave, reminders and team.
+- **DGM, Deputy General Manager** (`/dgm`): one dedicated account (see *DGM account* above) that signs in on the same login page. Next to the admin, the DGM:
+  - **Assigns and manages tasks:** creates tasks for people or teams, and edits, reassigns or deletes anyone's tasks.
+  - **Approves leave:** decides, edits and deletes leave requests, seeing the person's tasks due while they'd be away and who else is off.
+  - **Runs meetings and announcements:** schedules, edits and cancels meetings; publishes, edits and deletes announcements.
+  - **Command center:** who is working right now, company hours for the last 7 days, the task pipeline, top contributors, at-risk tasks, pending leave, live activity and who's away.
+  - **People:** a progress card for every employee, with a drawer showing their day, open tasks and recent reports, and a button to assign them a task. Exports to CSV.
+  - **Portfolio:** every project's pipeline, hours and people.
+  - **My work** and **My impact:** the DGM's own tasks and timer (assigned by the admin), a 12-week contribution map, weekly hours, time by project, on-time delivery and milestones.
+  - **Notes** and **Files:** private to the DGM. Plus reminders, daily reports and leave requests like an employee.
+
+  People, teams and projects stay with the admin, and so do the DGM's own tasks and leave: the DGM cannot assign, edit or approve them. Every DGM management action is in the audit log. Notes and files need the current `supabase/schema.sql`; until you re-run it they stay switched off.
 
 ## Validation
 
@@ -71,6 +95,9 @@ All forms share one set of rules in `lib/validation.js`. The browser uses them f
 | Report details / announcement message / task description / project description / meeting description / leave reason | 750 characters |
 | Reminder | 150 characters |
 | Meeting link | must be `http://` or `https://` |
+| Task supervisors | up to 10 employees per task (checked by the API only) |
+| DGM note | title 150 characters, text 5000 characters; up to 200 notes |
+| DGM file | name 150 characters, 2 MB per file, up to 40 files and 50 MB in total (checked by the API) |
 
 To change a limit, edit `LIMITS` in `lib/validation.js` (and the matching line in `supabase/schema.sql`).
 
@@ -87,8 +114,8 @@ Form UI lives in `components/`:
 - **Lockout alerts:** when a real account hits the per-email limit, every admin gets a "Possible password guessing" notification.
 - **Audit log:** sign-ins (successful, failed and locked), sign-outs, refused admin actions, and every admin or profile change are written to the `audit` table with the actor, target and client IP. Passwords and photos are never logged. Rows are kept for 180 days. Read it in the Supabase Table Editor.
 - **CSRF:** every action is a POST that must come from the same origin (`Origin` and `Sec-Fetch-Site` are checked) with a JSON body. Only the read-only `state` call accepts GET, and the `SameSite=Strict` cookie is never sent cross-site.
-- **Authorisation:** admin actions are checked on the server, and employees can only act on their own tasks, breaks, reports, reminders and leave requests.
-- **Input:** every field is validated and length-limited on the server, and reminders are capped at 50 pending per user. Links only accept http(s). Profile photos must be PNG, JPEG, WebP or GIF data URLs whose bytes really start with that format's signature. Request bodies are capped while they are read: 4 KB for sign-in, 600 KB for the two photo routes, and 64 KB for everything else. The caller is identified before any body is read.
+- **Authorisation:** admin actions are checked on the server, and employees can only act on their own tasks, breaks, reports, reminders and leave requests. The DGM can read everyone's progress and may use a fixed list of admin actions (tasks, leave decisions, meetings and announcements), never on their own tasks or leave; people, teams and projects are admin-only. Stored files are served only to their owner, as downloads; only raster images are previewed, never SVG.
+- **Input:** every field is validated and length-limited on the server, and reminders are capped at 50 pending per user. Links only accept http(s). Profile photos must be PNG, JPEG, WebP or GIF data URLs whose bytes really start with that format's signature. Request bodies are capped while they are read: 4 KB for sign-in, 600 KB for the two photo routes, about 2.8 MB for a DGM file upload, and 64 KB for everything else. The caller is identified before any body is read.
 - **CSV export** escapes values that start with `=`, `+`, `-` or `@` so spreadsheets do not run them as formulas.
 - **Content-Security-Policy:** pages get a strict, per-request nonce policy from `proxy.js` with `'strict-dynamic'` and no `'unsafe-inline'` for scripts, so injected markup cannot run even if a bug lets it through. Pages therefore render per request (`await connection()` in `app/layout.js`). API responses get `default-src 'none'`.
 - **Headers:** `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, HSTS, COOP/CORP `same-origin`, `Origin-Agent-Cluster`, a tight `Permissions-Policy`, and `X-Robots-Tag: noindex` (`next.config.js`). API responses are `Cache-Control: no-store`.

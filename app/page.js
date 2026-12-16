@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, Icon, KindIcon, ThemeToggle } from '@/lib/client';
-import { LIMITS } from '@/lib/validation';
+import { LIMITS, homeFor } from '@/lib/validation';
 export default function Login() {
   const r = useRouter(); const [f, setF] = useState({ email: '', password: '' }); const [e, setE] = useState(''); const [b, setB] = useState(false); const [show, setShow] = useState(false);
   const [t, setT] = useState({}); // fields the user has left, so errors don't show while first typing
@@ -15,7 +15,7 @@ export default function Login() {
     ev.preventDefault(); setT({ email: true, password: true });
     if (errs.email || errs.password) return;
     setB(true); setE('');
-    try { const j = await api('login', f); r.replace(j.user.role === 'admin' ? '/admin' : '/dashboard'); } catch (x) { setE(x.message); setB(false); }
+    try { const j = await api('login', f); r.replace(homeFor(j.user.role)); } catch (x) { setE(x.message); setB(false); }
   };
   return (
     <div className="login">

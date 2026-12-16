@@ -2,14 +2,14 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import {
   db, must, uid, pub, mapTask, mapBreak, mapReport, mapLeave, mapTeam, mapProject,
-  mapAnnouncement, mapMeeting, mapReminder, mapNotif,
+  mapAnnouncement, mapMeeting, mapReminder, mapNotif, mapNote, mapFile,
 } from '@/lib/db';
 import {
   SESSION_COOKIE, createSession, userFromToken, endSession, revokeSessions, sessionCookie,
   loginBlocked, recordLoginFailure, clearLoginFailures, rateLimit, clientIp,
 } from '@/lib/auth';
 import { hashPassword, verifyPassword } from '@/lib/password.mjs';
-import { SCHEMAS, FIELDS, LIMITS, validate, firstError, normalize } from '@/lib/validation';
+import { SCHEMAS, FIELDS, LIMITS, STAFF_ROLES, validate, firstError, normalize } from '@/lib/validation';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +20,8 @@ const MAX_BODY_BYTES = 600_000;
 const SMALL_BODY_BYTES = 64_000;
 const PUBLIC_BODY_BYTES = 4_000;
 const BIG_BODY_ROUTES = new Set(['profile/update', 'employee/update']);
+// A DGM file upload: LIMITS.fileBytes of base64 (4/3 of it) plus the name and type.
+const FILE_BODY_BYTES = Math.ceil(LIMITS.fileBytes / 3) * 4 + 4_000;
 // Per-user, per-minute budgets for actions that create rows or notify others, on top of the
 // general request budget, so one account cannot flood the database or everyone's inbox.
 const ACTION_LIMITS = {
@@ -27,6 +29,7 @@ const ACTION_LIMITS = {
   'employee/create': 30, 'employee/update': 30, 'task/create': 30, 'announce/create': 10, 'meeting/create': 20,
   'team/create': 20, 'project/create': 20,
   'task/update': 60, 'meeting/update': 30, 'announce/update': 20, 'leave/update': 30, 'team/update': 30,
+  'note/create': 30, 'note/update': 60, 'file/upload': 10, 'file/get': 30,
 };
 // Every attempt costs a scrypt hash. Above this many per minute per server, sign-in pauses for
 // everyone, so forged client addresses cannot turn login into a CPU exhaustion attack.
@@ -134,11 +137,26 @@ async function adminIds(sb) {
   return rows.map((u) => u.id);
 }
 
-// Keeps only ids that belong to existing employees.
+// Keeps only ids that belong to existing staff: employees and DGMs (everyone but admins).
 async function employeeIds(sb, ids) {
   if (!ids.length) return [];
-  const rows = await must(sb.from('users').select('id').in('id', ids).eq('role', 'employee'));
+  const rows = await must(sb.from('users').select('id').in('id', ids).in('role', STAFF_ROLES));
   return rows.map((u) => u.id);
+}
+
+async function countRows(builder) {
+  const { count, error } = await builder;
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+  return count || 0;
+}
+
+// A task's supervisors: existing employees, at most LIMITS.supervisors.
+async function supervisorIds(sb, v) {
+  const ids = idList(v);
+  if (ids.length > LIMITS.supervisors) fail(`A task can have at most ${LIMITS.supervisors} supervisors`);
+  const ok = await employeeIds(sb, ids);
+  if (ok.length !== ids.length) fail('Supervisor not found', 404);
+  return ok;
 }
 
 async function notify(sb, ids, kind, title, body) {
@@ -206,6 +224,42 @@ const unlessNoProjects = (promise, fallback = []) => promise.catch((e) => {
   if (!warnedNoProjects) { warnedNoProjects = true; console.warn('[projects] Table missing: re-run supabase/schema.sql in Supabase to enable projects.'); }
   return fallback;
 });
+// Any other table added by a later schema.sql (notes, files): missing means empty.
+const unlessNoTable = (promise, fallback = []) => promise.catch((e) => {
+  if (!NO_TABLE_RE.test(e?.message || '')) throw e;
+  return fallback;
+});
+// Same for a column added by a later schema.sql (such as tasks.supervisors).
+const NO_COLUMN_RE = /column \S+ does not exist|could not find the '?\w+'? column/i;
+const unlessNoColumn = (promise, fallback = []) => promise.catch((e) => {
+  if (!NO_COLUMN_RE.test(e?.message || '')) throw e;
+  return fallback;
+});
+
+// ---- Schema drift ------------------------------------------------------------
+// Columns added by later versions of schema.sql. Until it is re-run, the feature needing the
+// column is switched off (its form field is disabled) instead of every save failing.
+const NEW_COLUMNS = {
+  'tasks.supervisors': { feature: 'Task supervisors' },
+  'meetings.description': { feature: 'Meeting descriptions' },
+  // Whole tables, probed through their id column.
+  'notes.id': { feature: 'Notes' },
+  'files.id': { feature: 'Files' },
+};
+let schemaSeen = null; // { at, missing }: kept for good once nothing is missing, re-checked every 30s until then
+async function missingColumns(sb) {
+  if (schemaSeen && (!schemaSeen.missing.length || Date.now() - schemaSeen.at < 30e3)) return schemaSeen.missing;
+  const missing = (await Promise.all(Object.keys(NEW_COLUMNS).map(async (name) => {
+    const [table, column] = name.split('.');
+    const { error } = await sb.from(table).select(column).limit(0);
+    return error && (NO_COLUMN_RE.test(error.message) || NO_TABLE_RE.test(error.message)) ? name : null;
+  }))).filter(Boolean);
+  schemaSeen = { at: Date.now(), missing };
+  return missing;
+}
+const hasColumn = async (sb, name) => !(await missingColumns(sb)).includes(name);
+const needColumn = (name) => fail(`${NEW_COLUMNS[name].feature} need a database update (${name} is missing): re-run supabase/schema.sql in Supabase.`, 409);
+const requireColumn = async (sb, name) => { if (!(await hasColumn(sb, name))) needColumn(name); };
 
 function meetingTime(v, now) {
   const at = Number(v);
@@ -273,7 +327,7 @@ function sweep(sb, now) {
 
 async function runSweep(sb, now) {
   const [users, dueReminders, soonMeetings, heldTasks] = await Promise.all([
-    must(sb.from('users').select('*').eq('role', 'employee').gt('last_seen', 0).lt('last_seen', now - IDLE_MS)),
+    must(sb.from('users').select('*').in('role', STAFF_ROLES).gt('last_seen', 0).lt('last_seen', now - IDLE_MS)),
     must(sb.from('reminders').select('*').eq('fired', false).lte('remind_at', now)),
     must(sb.from('meetings').select('*').eq('soon', false).lt('meet_at', now + 10 * 60000).gt('meet_at', now - 60000)),
     // Until schema.sql is re-run there is no pause_at column; holds are simply off.
@@ -370,11 +424,44 @@ async function snapshot(sb, meId, now) {
     must(sb.from('notifs').select('*').eq('user_id', meId).order('created_at', { ascending: false }).limit(40)),
   ]);
   if (!me) fail('Not signed in', 401);
-  return me.role === 'admin' ? adminState(sb, me, now, notifs.map(mapNotif)) : employeeState(sb, me, now, notifs.map(mapNotif));
+  const build = me.role === 'admin' ? adminState : me.role === 'dgm' ? dgmState : employeeState;
+  return build(sb, me, now, notifs.map(mapNotif));
+}
+
+// The DGM sees every employee's progress, manages tasks, leave, announcements and meetings
+// (so gets all of them, leave reasons included), plus their own notes and files.
+// History is windowed (breaks 6 weeks, reports 90 days) so the snapshot stays small.
+const DGM_BREAK_DAYS = 42, DGM_REPORT_DAYS = 90;
+async function dgmState(sb, me, now, notifs) {
+  const DAY = 864e5;
+  const [users, tasks, breaks, reports, leaves, teams, announcements, meetings, reminders, projects, notes, files, missing] = await Promise.all([
+    must(sb.from('users').select('*').neq('role', 'admin')),
+    must(sb.from('tasks').select('*')),
+    must(sb.from('breaks').select('*').or(`s.gte.${now - DGM_BREAK_DAYS * DAY},e.is.null`)),
+    must(sb.from('reports').select('*').gte('created_at', now - DGM_REPORT_DAYS * DAY)),
+    must(sb.from('leaves').select('*')),
+    must(sb.from('teams').select('*')),
+    must(sb.from('announcements').select('*')),
+    must(sb.from('meetings').select('*')),
+    must(sb.from('reminders').select('*').eq('user_id', me.id)),
+    unlessNoProjects(must(sb.from('projects').select('*'))),
+    unlessNoTable(must(sb.from('notes').select('*').eq('user_id', me.id).order('updated_at', { ascending: false }))),
+    unlessNoTable(must(sb.from('files').select('id,user_id,name,type,size,created_at').eq('user_id', me.id).order('created_at', { ascending: false }))),
+    missingColumns(sb),
+  ]);
+  return {
+    schemaMissing: missing,
+    me: pub(me), now, notifs, users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
+    reports: reports.map(mapReport), teams: teams.map(mapTeam), projects: projects.map(mapProject),
+    leaves: leaves.map(mapLeave),
+    announcements: announcements.map(mapAnnouncement), meetings: meetings.map(mapMeeting), reminders: reminders.map(mapReminder),
+    supervising: tasks.filter((t) => (t.supervisors || []).includes(me.id)).map(mapTask),
+    notes: notes.map(mapNote), files: files.map(mapFile),
+  };
 }
 
 async function adminState(sb, me, now, notifs) {
-  const [users, tasks, breaks, reports, leaves, teams, announcements, meetings, projects] = await Promise.all([
+  const [users, tasks, breaks, reports, leaves, teams, announcements, meetings, projects, missing] = await Promise.all([
     must(sb.from('users').select('*').neq('role', 'admin')),
     must(sb.from('tasks').select('*')),
     must(sb.from('breaks').select('*')),
@@ -384,8 +471,10 @@ async function adminState(sb, me, now, notifs) {
     must(sb.from('announcements').select('*')),
     must(sb.from('meetings').select('*')),
     unlessNoProjects(must(sb.from('projects').select('*'))),
+    missingColumns(sb),
   ]);
   return {
+    schemaMissing: missing,
     me: pub(me), now, notifs, users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
     reports: reports.map(mapReport), leaves: leaves.map(mapLeave), teams: teams.map(mapTeam), projects: projects.map(mapProject),
     announcements: announcements.map(mapAnnouncement), meetings: meetings.map(mapMeeting), reminders: [],
@@ -400,9 +489,15 @@ async function employeeState(sb, me, now, notifs) {
     return ids.length ? must(sb.from('users').select('*').in('id', ids)) : [];
   });
   const tasksQ = must(sb.from('tasks').select('*').eq('assignee', me.id));
-  // Projects I'm on directly, through one of my teams, or through a task of mine.
-  const projectsQ = Promise.all([teamsQ, tasksQ]).then(async ([teams, tasks]) => {
-    const tIds = teams.map((t) => t.id), pIds = [...new Set(tasks.map((t) => t.project_id).filter(Boolean))];
+  // Tasks I supervise (read-only), with the people doing them.
+  const supQ = hasColumn(sb, 'tasks.supervisors').then((ok) => (ok ? unlessNoColumn(must(sb.from('tasks').select('*').contains('supervisors', [me.id]))) : []));
+  const supUsersQ = supQ.then((list) => {
+    const ids = [...new Set(list.map((t) => t.assignee))];
+    return ids.length ? must(sb.from('users').select('*').in('id', ids)) : [];
+  });
+  // Projects I'm on directly, through one of my teams, or through a task I do or supervise.
+  const projectsQ = Promise.all([teamsQ, tasksQ, supQ]).then(async ([teams, tasks, sup]) => {
+    const tIds = teams.map((t) => t.id), pIds = [...new Set([...tasks, ...sup].map((t) => t.project_id).filter(Boolean))];
     const lists = await Promise.all([
       must(sb.from('projects').select('*').contains('members', [me.id])),
       tIds.length ? must(sb.from('projects').select('*').overlaps('teams', tIds)) : [],
@@ -418,7 +513,7 @@ async function employeeState(sb, me, now, notifs) {
     return { list, pTeams, pUsers };
   });
   const projectsSafeQ = unlessNoProjects(projectsQ, { list: [], pTeams: [], pUsers: [] });
-  const [teams, users, tasks, breaks, reports, leaves, announcements, meetings, reminders, proj] = await Promise.all([
+  const [teams, users, tasks, breaks, reports, leaves, announcements, meetings, reminders, proj, supervising, supUsers] = await Promise.all([
     teamsQ, usersQ, tasksQ,
     must(sb.from('breaks').select('*').eq('user_id', me.id)),
     must(sb.from('reports').select('*').eq('user_id', me.id)),
@@ -426,16 +521,16 @@ async function employeeState(sb, me, now, notifs) {
     must(sb.from('announcements').select('*')),
     must(sb.from('meetings').select('*').contains('attendees', [me.id])),
     must(sb.from('reminders').select('*').eq('user_id', me.id)),
-    projectsSafeQ,
+    projectsSafeQ, supQ, supUsersQ,
   ]);
   const teamIds = new Set(teams.map((t) => t.id));
-  const allUsers = [...new Map([...users, ...proj.pUsers].map((u) => [u.id, u])).values()];
+  const allUsers = [...new Map([...users, ...proj.pUsers, ...supUsers].map((u) => [u.id, u])).values()];
   return {
     me: pub(me), now, notifs, teams: teams.map(mapTeam), users: allUsers.map(pub),
     projects: proj.list.map(mapProject), projectTeams: proj.pTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
     tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak), reports: reports.map(mapReport), leaves: leaves.map(mapLeave),
     announcements: announcements.filter((a) => !a.team_id || teamIds.has(a.team_id)).map(mapAnnouncement),
-    meetings: meetings.map(mapMeeting), reminders: reminders.map(mapReminder),
+    meetings: meetings.map(mapMeeting), reminders: reminders.map(mapReminder), supervising: supervising.map(mapTask),
   };
 }
 
@@ -545,7 +640,7 @@ const userRoutes = {
       done_at: now,
     }).eq('id', t.id));
     await closeBreaks(sb, me.id, now);
-    await notify(sb, await adminIds(sb), 'task', `${me.name} finished a task`, t.title);
+    await notify(sb, [...await adminIds(sb), ...(t.supervisors || [])], 'task', `${me.name} finished a task`, t.title);
   },
 
   async 'report/create'({ sb, me, body, now }) {
@@ -581,7 +676,7 @@ const userRoutes = {
   async 'profile/update'({ sb, me, body }) {
     const patch = {};
     if (body.name !== undefined) {
-      if (me.role !== 'admin') fail('Only an admin can change your name', 403);
+      if (me.role !== 'admin' && me.role !== 'dgm') fail('Only an admin can change your name', 403);
       patch.name = check(SCHEMAS.profile, body).name;
     }
     const avatar = avatarValue(body.avatar);
@@ -591,7 +686,84 @@ const userRoutes = {
   },
 };
 
+// ---- DGM-only routes: private notes and files ------------------------------
+// Every query is scoped to the DGM's own rows (user_id = me.id).
+
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const MIME_RE = /^[\w.+-]+\/[\w.+-]+$/;
+const myNote = async (sb, me, id) => (await must(sb.from('notes').select('*').eq('id', requireId(id, 'Note')).eq('user_id', me.id).maybeSingle())) || fail('Note not found', 404);
+
+const dgmRoutes = {
+  async 'note/create'({ sb, me, body, now }) {
+    await requireColumn(sb, 'notes.id');
+    const data = check(SCHEMAS.note, body);
+    if ((await countRows(sb.from('notes').select('id', { count: 'exact', head: true }).eq('user_id', me.id))) >= LIMITS.notes) fail(`You can keep at most ${LIMITS.notes} notes`);
+    await must(sb.from('notes').insert({
+      id: uid(), user_id: me.id, title: data.title || '', body: data.body, color: colorOf(body.color, '#8B7BFF'),
+      pinned: body.pinned === true, created_at: now, updated_at: now,
+    }));
+  },
+
+  async 'note/update'({ sb, me, body, now }) {
+    await requireColumn(sb, 'notes.id');
+    const n = await myNote(sb, me, body.id);
+    const patch = { updated_at: now };
+    if (body.title !== undefined || body.body !== undefined) {
+      const data = check(SCHEMAS.note, { title: body.title ?? n.title, body: body.body ?? n.body });
+      patch.title = data.title || '';
+      patch.body = data.body;
+    }
+    if (body.color !== undefined) patch.color = colorOf(body.color, n.color);
+    if (body.pinned !== undefined) patch.pinned = body.pinned === true;
+    await must(sb.from('notes').update(patch).eq('id', n.id).eq('user_id', me.id));
+  },
+
+  async 'note/delete'({ sb, me, body }) {
+    await requireColumn(sb, 'notes.id');
+    await must(sb.from('notes').delete().eq('id', requireId(body.id, 'Note')).eq('user_id', me.id));
+  },
+
+  // Body: { name, type, data } where data is plain base64 (no data: prefix).
+  async 'file/upload'({ sb, me, body, now }) {
+    await requireColumn(sb, 'files.id');
+    const name = check(SCHEMAS.file, { name: typeof body.name === 'string' ? body.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') : '' }).name;
+    const data = typeof body.data === 'string' ? body.data : '';
+    if (!data || data.length % 4 || !B64_RE.test(data)) fail('That file could not be read');
+    const size = (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+    if (size > LIMITS.fileBytes) fail(`Files can be at most ${Math.round(LIMITS.fileBytes / 1048576)} MB`);
+    const type = typeof body.type === 'string' && body.type.length <= 100 && MIME_RE.test(body.type) ? body.type.toLowerCase() : 'application/octet-stream';
+    const mine = await must(sb.from('files').select('size').eq('user_id', me.id));
+    if (mine.length >= LIMITS.files) fail(`You can keep at most ${LIMITS.files} files`);
+    if (mine.reduce((sum, f) => sum + Number(f.size), 0) + size > LIMITS.fileStorage) fail(`Your files can use at most ${Math.round(LIMITS.fileStorage / 1048576)} MB in total`);
+    await must(sb.from('files').insert({ id: uid(), user_id: me.id, name, type, size, data, created_at: now }));
+  },
+
+  async 'file/get'({ sb, me, body }) {
+    await requireColumn(sb, 'files.id');
+    const f = await must(sb.from('files').select('*').eq('id', requireId(body.id, 'File')).eq('user_id', me.id).maybeSingle());
+    if (!f) fail('File not found', 404);
+    return json({ file: { ...mapFile(f), data: f.data } });
+  },
+
+  async 'file/delete'({ sb, me, body }) {
+    await requireColumn(sb, 'files.id');
+    await must(sb.from('files').delete().eq('id', requireId(body.id, 'File')).eq('user_id', me.id));
+  },
+};
+
 // ---- Admin-only routes -----------------------------------------------------
+
+// ---- Admin routes (the DGM may use the ones in DGM_POWERS) -----------------
+
+// The one DGM account is created and changed from the command line, like the admin.
+const DGM_MANAGED = 'The DGM account is managed with npm run dgm:setup';
+// The DGM runs everyone else's tasks, leave, announcements and meetings. People, teams and
+// projects stay with the admin, and so do the DGM's own tasks and leave.
+const DGM_POWERS = new Set([
+  'task/create', 'task/update', 'task/delete', 'leave/decide', 'leave/update', 'leave/delete',
+  'announce/create', 'announce/update', 'announce/delete', 'meeting/create', 'meeting/update', 'meeting/delete',
+]);
+const notMine = (me, userId, what) => { if (me.role === 'dgm' && userId && userId === me.id) fail(`Your own ${what} is handled by the admin`, 403); };
 
 const adminRoutes = {
   async 'employee/create'({ sb, body, now }) {
@@ -608,6 +780,7 @@ const adminRoutes = {
     const u = await must(sb.from('users').select('*').eq('id', requireId(body.id, 'Employee')).maybeSingle());
     if (!u) fail('Employee not found', 404);
     if (u.role === 'admin') fail('Admins edit their own profile');
+    if (u.role === 'dgm') fail(DGM_MANAGED, 403);
     const data = check(SCHEMAS.employeeUpdate, {
       name: body.name ?? u.name,
       email: body.email ?? u.email,
@@ -630,13 +803,16 @@ const adminRoutes = {
     const u = await must(sb.from('users').select('id,role').eq('id', requireId(body.id, 'Employee')).maybeSingle());
     if (!u) fail('Employee not found', 404);
     if (u.role === 'admin') fail('Admin accounts cannot be deleted here');
+    if (u.role === 'dgm') fail(DGM_MANAGED, 403);
     await revokeSessions(sb, u.id);
     await removeFromArrays(sb, 'teams', 'members', u.id);
     await removeFromArrays(sb, 'meetings', 'attendees', u.id);
     await unlessNoProjects(removeFromArrays(sb, 'projects', 'members', u.id));
+    await unlessNoColumn(removeFromArrays(sb, 'tasks', 'supervisors', u.id));
     for (const [table, column] of [['tasks', 'assignee'], ['breaks', 'user_id'], ['reports', 'user_id'], ['leaves', 'user_id'], ['reminders', 'user_id'], ['notifs', 'user_id']]) {
       await must(sb.from(table).delete().eq(column, u.id));
     }
+    for (const table of ['notes', 'files']) await unlessNoTable(must(sb.from(table).delete().eq('user_id', u.id)));
     await must(sb.from('users').delete().eq('id', u.id));
   },
 
@@ -709,11 +885,12 @@ const adminRoutes = {
     await must(sb.from('projects').delete().eq('id', id));
   },
 
-  async 'task/create'({ sb, body, now }) {
+  async 'task/create'({ sb, me, body, now }) {
     const data = check(SCHEMAS.task, body);
     // Any number of teams and/or individual employees (the old single `assignee`/`teamId` still work).
     const teamIds = idList([...idList(body.teamIds), body.teamId]), people = idList([...idList(body.assignees), body.assignee]);
     if (!teamIds.length && !people.length) fail('Choose at least one employee or team');
+    notMine(me, people.includes(me.id) && me.id, 'tasks');
     const project = body.projectId ? await findProject(sb, body.projectId) : null;
     const teams = teamIds.length ? await must(sb.from('teams').select('id,name,members').in('id', teamIds)) : [];
     if (teams.length !== teamIds.length) fail('Team not found', 404);
@@ -726,22 +903,30 @@ const adminRoutes = {
     // One task per person; someone picked through a team keeps that team on the task.
     const teamOfUser = new Map();
     for (const t of teams) for (const m of t.members || []) if (!teamOfUser.has(m)) teamOfUser.set(m, t.id);
+    if (me.role === 'dgm') teamOfUser.delete(me.id); // a DGM assigning to their own team skips their own copy
     const targets = await employeeIds(sb, [...new Set([...people, ...teamOfUser.keys()])]);
     if (!targets.length) fail(teams.length && !people.length ? 'Those teams have no members yet' : 'Employee not found', 400);
+    const sup = await supervisorIds(sb, body.supervisors);
+    if (sup.length && !(await hasColumn(sb, 'tasks.supervisors'))) needColumn('tasks.supervisors');
     const groupId = uid();
     await must(sb.from('tasks').insert(targets.map((assignee) => ({
       id: uid(), group_id: groupId, team_id: (!people.includes(assignee) && teamOfUser.get(assignee)) || null, ...(project && { project_id: project.id }), title: data.title, description: data.description,
       assignee, priority: oneOf(body.priority, PRIORITIES, 'medium'), due: data.due || null, status: 'todo',
       created_at: now, started_at: null, done_at: null, sessions: [],
+      ...(sup.length && { supervisors: sup.filter((id) => id !== assignee) }), // nobody supervises their own copy
     }))));
-    await notify(sb, targets, 'task', 'New task assigned', `${data.title}${project ? ' · ' + project.name : ''}${teams.length === 1 && !people.length ? ' · team ' + teams[0].name : ''}`);
+    const where = `${data.title}${project ? ' · ' + project.name : ''}`;
+    await notify(sb, targets, 'task', 'New task assigned', `${where}${teams.length === 1 && !people.length ? ' · team ' + teams[0].name : ''}`);
+    await notify(sb, sup.filter((id) => targets.some((a) => a !== id)), 'task', 'You’re supervising a task', `${where} · ${targets.length} ${targets.length === 1 ? 'person' : 'people'}`);
   },
 
   // Partial update of one published task. `allInGroup` also applies the text fields, priority
   // and due date to every copy that was assigned together (one per person).
-  async 'task/update'({ sb, body, now }) {
+  async 'task/update'({ sb, me, body, now }) {
     const t = await must(sb.from('tasks').select('*').eq('id', requireId(body.id, 'Task')).maybeSingle());
     if (!t) fail('Task not found', 404);
+    notMine(me, t.assignee, 'tasks');
+    notMine(me, body.assignee, 'tasks');
     const data = check(SCHEMAS.task, { title: body.title ?? t.title, description: body.description ?? t.description, due: body.due ?? t.due ?? '' });
     const shared = { title: data.title, description: data.description, due: data.due || null, priority: oneOf(body.priority, PRIORITIES, t.priority) };
     const patch = { ...shared };
@@ -758,6 +943,11 @@ const adminRoutes = {
       if (!(await projectPeople(sb, project)).includes(assignee)) fail(`That employee is not on project ${project.name}`);
     }
     patch.project_id = projectId;
+    // Supervisors: replaced when sent; the assignee never supervises their own task.
+    let sup = body.supervisors === undefined ? null : await supervisorIds(sb, body.supervisors);
+    // Without the column, an empty list just means "no change"; real supervisors need the update.
+    if (sup && !(await hasColumn(sb, 'tasks.supervisors'))) { if (sup.length) needColumn('tasks.supervisors'); sup = null; }
+    if (sup || (assignee !== t.assignee && t.supervisors?.includes(assignee))) patch.supervisors = (sup || t.supervisors).filter((id) => id !== assignee);
     if (body.status !== undefined && body.status !== t.status) {
       const status = oneOf(body.status, ['todo', 'paused', 'done'], null) || fail('Choose a valid status');
       // Whatever the new status, a running timer stops now.
@@ -769,8 +959,15 @@ const adminRoutes = {
     await must(sb.from('tasks').update(patch).eq('id', t.id));
     let others = [];
     if (body.allInGroup && t.group_id) {
-      others = await must(sb.from('tasks').select('id,assignee').eq('group_id', t.group_id).neq('id', t.id));
-      if (others.length) await must(sb.from('tasks').update(shared).in('id', others.map((x) => x.id)));
+      others = (await must(sb.from('tasks').select('id,assignee').eq('group_id', t.group_id).neq('id', t.id))).filter((x) => me.role !== 'dgm' || x.assignee !== me.id); // the DGM's own copy stays the admin's
+      if (others.length) await must(sb.from('tasks').update({ ...shared, ...(sup && { supervisors: sup }) }).in('id', others.map((x) => x.id)));
+      // Someone doing a copy of the task doesn't supervise their own copy.
+      if (sup) for (const o of others.filter((x) => sup.includes(x.assignee))) await must(sb.from('tasks').update({ supervisors: sup.filter((id) => id !== o.assignee) }).eq('id', o.id));
+    }
+    if (sup) {
+      const before = t.supervisors || [];
+      await notify(sb, sup.filter((id) => id !== assignee && !before.includes(id)), 'task', 'You’re supervising a task', data.title);
+      await notify(sb, before.filter((id) => !sup.includes(id)), 'task', 'No longer supervising', data.title);
     }
     if (assignee !== t.assignee) {
       await notify(sb, [assignee], 'task', 'New task assigned', data.title);
@@ -780,22 +977,26 @@ const adminRoutes = {
     await notify(sb, told, 'task', 'Task updated', data.title);
   },
 
-  async 'task/delete'({ sb, body }) {
-    await must(sb.from('tasks').delete().eq('id', requireId(body.id, 'Task')));
+  async 'task/delete'({ sb, me, body }) {
+    const id = requireId(body.id, 'Task');
+    if (me.role === 'dgm') notMine(me, (await must(sb.from('tasks').select('assignee').eq('id', id).maybeSingle()))?.assignee, 'tasks');
+    await must(sb.from('tasks').delete().eq('id', id));
   },
 
-  async 'leave/decide'({ sb, body, now }) {
+  async 'leave/decide'({ sb, me, body, now }) {
     const l = await must(sb.from('leaves').select('*').eq('id', requireId(body.id, 'Leave request')).maybeSingle());
     if (!l) fail('Leave request not found', 404);
+    notMine(me, l.user_id, 'leave');
     const status = body.status === 'approved' ? 'approved' : 'rejected';
     await must(sb.from('leaves').update({ status, decided_at: now }).eq('id', l.id));
     await notify(sb, [l.user_id], 'leave', `Leave ${status}`, `${l.from_date} → ${l.to_date}`);
   },
 
   // Edit a leave request, including one already decided: dates, reason and/or status.
-  async 'leave/update'({ sb, body, now }) {
+  async 'leave/update'({ sb, me, body, now }) {
     const l = await must(sb.from('leaves').select('*').eq('id', requireId(body.id, 'Leave request')).maybeSingle());
     if (!l) fail('Leave request not found', 404);
+    notMine(me, l.user_id, 'leave');
     const data = check(SCHEMAS.leave, { from: body.from ?? l.from_date, to: body.to ?? l.to_date, reason: body.reason ?? l.reason });
     if (data.to < data.from) fail('End date is before start date');
     const status = oneOf(body.status, LEAVE_STATUS, l.status);
@@ -808,16 +1009,22 @@ const adminRoutes = {
     }
   },
 
-  async 'leave/delete'({ sb, body }) {
-    await must(sb.from('leaves').delete().eq('id', requireId(body.id, 'Leave request')));
+  async 'leave/delete'({ sb, me, body }) {
+    const id = requireId(body.id, 'Leave request');
+    if (me.role === 'dgm') notMine(me, (await must(sb.from('leaves').select('user_id').eq('id', id).maybeSingle()))?.user_id, 'leave');
+    await must(sb.from('leaves').delete().eq('id', id));
   },
 
-  async 'announce/create'({ sb, body, now }) {
+  async 'announce/create'({ sb, me, body, now }) {
     const data = check(SCHEMAS.announcement, body);
     const team = body.teamId ? await findTeam(sb, body.teamId) : null;
     await must(sb.from('announcements').insert({ id: uid(), title: data.title, body: data.body, team_id: team?.id || null, created_at: now }));
-    const targets = team ? team.members || [] : (await must(sb.from('users').select('id').eq('role', 'employee'))).map((u) => u.id);
-    await notify(sb, targets, 'announce', data.title, data.body.slice(0, 100));
+    const targets = team ? team.members || [] : (await must(sb.from('users').select('id').in('role', STAFF_ROLES))).map((u) => u.id);
+    await notify(sb, targets.filter((id) => id !== me.id), 'announce', data.title, data.body.slice(0, 100));
+  },
+
+  async 'announce/delete'({ sb, body }) {
+    await must(sb.from('announcements').delete().eq('id', requireId(body.id, 'Announcement')));
   },
 
   // Edits the text or audience of a published announcement. Nobody is notified again.
@@ -829,17 +1036,19 @@ const adminRoutes = {
     await must(sb.from('announcements').update({ title: data.title, body: data.body, team_id: teamId }).eq('id', a.id));
   },
 
-  async 'meeting/create'({ sb, body, now }) {
+  async 'meeting/create'({ sb, me, body, now }) {
     const data = check(SCHEMAS.meeting, body);
     const at = meetingTime(body.at, now), duration = meetingDuration(body.duration);
     const team = body.teamId ? await findTeam(sb, body.teamId) : null;
     const attendees = await employeeIds(sb, [...new Set([...idList(body.attendees), ...(team?.members || [])])]);
     if (!attendees.length) fail('Invite at least one person or team');
+    const desc = await hasColumn(sb, 'meetings.description');
+    if (!desc && data.description) needColumn('meetings.description');
     await must(sb.from('meetings').insert({
-      id: uid(), title: data.title, description: data.description, meet_at: at, duration, link: data.link,
+      id: uid(), title: data.title, ...(desc && { description: data.description }), meet_at: at, duration, link: data.link,
       team_id: team?.id || null, attendees, created_at: now, soon: false,
     }));
-    await notify(sb, attendees, 'meeting', 'Meeting scheduled', `${data.title} · ${meetingWhen(at)}`);
+    await notify(sb, attendees.filter((id) => id !== me.id), 'meeting', 'Meeting scheduled', `${data.title} · ${meetingWhen(at)}`);
   },
 
   // Partial update. Changing the team adds its members; the attendee list is otherwise as sent.
@@ -857,8 +1066,10 @@ const adminRoutes = {
     const picked = Array.isArray(body.attendees) ? idList(body.attendees) : m.attendees || [];
     const attendees = await employeeIds(sb, [...new Set([...picked, ...(team && team.id !== m.team_id ? team.members || [] : [])])]);
     if (!attendees.length) fail('Invite at least one person or team');
+    const desc = await hasColumn(sb, 'meetings.description');
+    if (!desc && data.description) needColumn('meetings.description');
     await must(sb.from('meetings').update({
-      title: data.title, description: data.description, link: data.link, meet_at: at, duration, team_id: teamId, attendees,
+      title: data.title, ...(desc && { description: data.description }), link: data.link, meet_at: at, duration, team_id: teamId, attendees,
       ...(at !== before && { soon: false }), // a moved meeting gets a fresh "starting soon" alert
     }).eq('id', m.id));
     const old = new Set(m.attendees || []), added = attendees.filter((id) => !old.has(id));
@@ -908,14 +1119,17 @@ async function handle(req, ctx0) {
     if (wait) return json({ error: `Too many requests. Try again in ${wait}s.` }, 429, { 'Retry-After': String(wait) });
 
     const isAdminRoute = !own(userRoutes) && !!own(adminRoutes);
-    const handler = own(userRoutes) || (ctx.me.role === 'admin' ? own(adminRoutes) : null);
+    const restricted = isAdminRoute || (!own(userRoutes) && !!own(dgmRoutes));
+    const role = ctx.me.role;
+    const handler = own(userRoutes) || (role === 'admin' && own(adminRoutes))
+      || (role === 'dgm' && (own(dgmRoutes) || (DGM_POWERS.has(route) && own(adminRoutes)))) || null;
     if (!handler) {
-      if (isAdminRoute) await audit(ctx.sb, req, ctx.me.id, 'forbidden', null, route);
-      fail(isAdminRoute ? 'Forbidden' : 'Unknown action', isAdminRoute ? 403 : 404);
+      if (restricted) await audit(ctx.sb, req, ctx.me.id, 'forbidden', null, route);
+      fail(restricted ? 'Forbidden' : 'Unknown action', restricted ? 403 : 404);
     }
-    ctx.body = await readBody(req, BIG_BODY_ROUTES.has(route) ? MAX_BODY_BYTES : SMALL_BODY_BYTES);
+    ctx.body = await readBody(req, route === 'file/upload' ? FILE_BODY_BYTES : BIG_BODY_ROUTES.has(route) ? MAX_BODY_BYTES : SMALL_BODY_BYTES);
     const res = await handler(ctx);
-    // Every admin change and every profile change is recorded (never passwords or photos).
+    // Every admin change (the DGM's included) and every profile change is recorded (never passwords or photos).
     if (isAdminRoute || route === 'profile/update') {
       const b = ctx.body, label = [b.email, b.name, b.title].find((v) => typeof v === 'string');
       await audit(ctx.sb, req, ctx.me.id, route, idOf(b.id) || (route === 'profile/update' ? ctx.me.id : null),
@@ -930,10 +1144,15 @@ async function handle(req, ctx0) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     // Unique violation: two requests raced past the "already exists" check.
     if (e?.code === '23505') return json({ error: 'That already exists' }, 409);
+    // The users.role check predates the DGM role until schema.sql is re-run.
+    if (e?.code === '23514' && /users_role_check/.test(e?.message || '')) return json({ error: 'The DGM role needs a database update: re-run supabase/schema.sql in Supabase, then try again.' }, 409);
     console.error(e);
     const msg = e?.message || '';
     if (/Could not find the '\w+' column|column \w+\.\w+ does not exist|schema cache/i.test(msg)) {
-      return json({ error: 'The database schema is out of date. Re-run supabase/schema.sql in the Supabase SQL Editor, then try again.' }, 500);
+      schemaSeen = null; // look again on the next request, so the affected fields switch off
+      const m = msg.match(/column (\w+\.\w+) does not exist/i), m2 = msg.match(/Could not find the '(\w+)' column of '(\w+)'/i);
+      const col = m ? m[1] : m2 ? `${m2[2]}.${m2[1]}` : null;
+      return json({ error: `The database is missing ${col ? 'the column ' + col : 'a recent change'}. Re-run supabase/schema.sql in the Supabase project this app uses, then try again.` }, 500);
     }
     // Details go to the server log; the browser only sees them in development.
     const detail = process.env.NODE_ENV === 'production' ? '' : ` (${msg})`;

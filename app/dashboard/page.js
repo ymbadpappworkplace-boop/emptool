@@ -33,8 +33,10 @@ export default function Employee() {
   const dueOf = (due) => { if (!due) return null; const [y, m, d] = due.split('-').map(Number), n = Math.round((new Date(y, m - 1, d) - d0) / 864e5); return { n, label: n < 0 ? `Overdue ${-n}d` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : n < 7 ? `Due in ${n} days` : 'Due ' + dateStr(new Date(y, m - 1, d)), c: n < 0 ? 'var(--rd)' : n <= 1 ? 'var(--am)' : n < 7 ? 'var(--cy)' : undefined }; };
   const dueTag = (t) => { const du = t.status !== 'done' && dueOf(t.due); return du ? <span className="tag" style={du.c ? { '--c': du.c } : undefined}><Icon n="calendar" size={12} />{du.label}</span> : <span className="tag">{t.due ? 'Due ' + dateStr(new Date(t.due)) : 'No deadline'}</span>; };
   const dueSoon = sorted.filter((t) => t.status !== 'done' && t.due && dueOf(t.due).n < 7).sort((a, b) => a.due.localeCompare(b.due));
-  const nav =[['home', 'Home', 'home'], ['board', 'My tasks', 'board'], ['projects', 'Projects', 'folder', projects.filter((p) => p.status === 'active').length || undefined], ['timeline', 'Timeline', 'clock'], ['team', 'My team', 'users'], ['meetings', 'Meetings & news', 'video', upcoming.length], ['reminders', 'Reminders', 'alarm', reminders.filter((r) => !r.fired).length], ['report', 'Daily report', 'file'], ['leave', 'Leave', 'calendar'], ['profile', 'My profile', 'users']];
-  const titles = { home: [`${greet}, ${me.name.split(' ')[0]} 👋`, running ? 'You’re in the zone — timer is running.' : onBreak ? 'Timer is paused. Take your time.' : goalPct >= 100 ? 'Daily goal reached. Great work today.' : 'Pick a task to start your timer.'], board: ['My tasks', 'Everything assigned to you.'], projects: ['Projects', 'The projects you’re part of and your tasks in each.'], timeline: ['Timeline', 'Your day, minute by minute.'], team: ['My team', 'Who you work with and who is online.'], meetings: ['Meetings & announcements', 'Stay in the loop.'], reminders: ['Reminders', 'Set your own nudges.'], report: ['Daily report', 'Tell the team what you got done.'], leave: ['Leave', 'Request time off and track the answer.'], profile: ['My profile', 'Update your name and photo.'] };
+  // Tasks I supervise: read-only, open ones first.
+  const sup = [...(s.supervising || [])].sort((a, b) => (a.status === 'done') - (b.status === 'done') || pri[a.priority] - pri[b.priority] || (a.due || '9').localeCompare(b.due || '9')), supOpen = sup.filter((t) => t.status !== 'done');
+  const nav =[['home', 'Home', 'home'], ['board', 'My tasks', 'board'], ...(sup.length || tab === 'supervise' ? [['supervise', 'Supervising', 'eye', supOpen.length || undefined]] : []), ['projects', 'Projects', 'folder', projects.filter((p) => p.status === 'active').length || undefined], ['timeline', 'Timeline', 'clock'], ['team', 'My team', 'users'], ['meetings', 'Meetings & news', 'video', upcoming.length], ['reminders', 'Reminders', 'alarm', reminders.filter((r) => !r.fired).length], ['report', 'Daily report', 'file'], ['leave', 'Leave', 'calendar'], ['profile', 'My profile', 'users']];
+  const titles = { home: [`${greet}, ${me.name.split(' ')[0]} 👋`, running ? 'You’re in the zone — timer is running.' : onBreak ? 'Timer is paused. Take your time.' : goalPct >= 100 ? 'Daily goal reached. Great work today.' : 'Pick a task to start your timer.'], board: ['My tasks', 'Everything assigned to you.'], supervise: ['Supervising', 'Tasks the admin asked you to keep an eye on.'],projects: ['Projects', 'The projects you’re part of and your tasks in each.'], timeline: ['Timeline', 'Your day, minute by minute.'], team: ['My team', 'Who you work with and who is online.'], meetings: ['Meetings & announcements', 'Stay in the loop.'], reminders: ['Reminders', 'Set your own nudges.'], report: ['Daily report', 'Tell the team what you got done.'], leave: ['Leave', 'Request time off and track the answer.'], profile: ['My profile', 'Update your name and photo.'] };
 
   const taskCard = (t) => {
     const live = running?.id === t.id, tm = teamOf(t.teamId), pj = projOf(t.projectId);
@@ -51,6 +53,15 @@ export default function Employee() {
       </div>
     );
   };
+  // A task someone else is doing, shown to its supervisor. No controls: they follow, they don't run the timer.
+  const supCard = (t) => { const u = userOf(t.assignee), pj = projOf(t.projectId), live = t.sessions.some((x) => !x.e), last = t.sessions.length ? t.sessions[t.sessions.length - 1] : null;
+    return <div key={t.id} className={'tcard ' + (live ? 'run ' : '') + (t.status !== 'done' && t.priority !== 'low' ? 'p-' + t.priority : '')}>
+      <div className="row sp wrap"><strong>{t.title}</strong><span className="row"><span className={'chip ' + t.status}>{t.status.replace('_', ' ')}</span><span className={'chip ' + t.priority}>{t.priority}</span></span></div>
+      {t.description && <div className="sub prose clamp" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
+      <div className="row wrap" style={{ margin: '10px 0 0', gap: 6 }}>
+        <span className="row" style={{ gap: 6, marginRight: 4 }}><Avatar name={u?.name || '?'} avatar={u?.avatar} on={u && isOnline(u, now)} size={24} /><small>{u?.name || 'Removed employee'}{live ? ' · working on it now' : last ? ' · last worked ' + ago(last.e || last.s, now) : ' · not started'}</small></span>
+        {pj && <span className="tag" style={{ '--c': pj.color }}><Icon n="folder" size={12} />{pj.name}</span>}{dueTag(t)}<span className="tag" style={{ '--c': 'var(--gr)' }}>{hm(workedMs([t], now))} worked</span>{t.doneAt && <span className="tag">Finished {dt(t.doneAt)}</span>}</div>
+    </div>; };
   const meet = (m) => { const d = new Date(m.at), link = safeUrl(m.link); return (
     <div key={m.id} className="meet"><div className="cal"><small>{d.toLocaleString([], { month: 'short' }).toUpperCase()}</small><b>{d.getDate()}</b></div>
       <div style={{ flex: 1 }}><strong>{m.title}</strong><div className="sub" style={{ margin: 0, fontSize: 12 }}>{dt(m.at)} · {m.duration} min{m.teamId && teamOf(m.teamId) ? ' · ' + teamOf(m.teamId).name : ''}</div>{m.description && <p className="prose sub clip" style={{ margin: '6px 0 0', fontSize: 13 }}>{m.description}</p>}</div>
@@ -65,6 +76,7 @@ export default function Employee() {
       <div className="pstats"><span><b>{done}/{pt.length}</b>of your tasks done</span><span><b>{hm(workedMs(pt, now))}</b>you logged</span></div>
       <div className="bar" style={{ marginBottom: pt.length ? 14 : 0 }}><i style={{ width: (pt.length ? (done / pt.length) * 100 : 0) + '%' }} /></div>
       {pt.map((t) => taskCard(t))}{!pt.length && <div className="empty" style={{ marginTop: 12 }}>No tasks for you in this project yet.</div>}
+      {sup.some((t) => t.projectId === p.id) && <><h3 style={{ margin: '16px 0 8px' }}><Icon n="eye" size={14} /> You supervise</h3>{sup.filter((t) => t.projectId === p.id).map(supCard)}</>}
     </div>; };
   const ev = events(tasks, breaks, d0, now), C = 2 * Math.PI * 80;
 
@@ -116,6 +128,7 @@ export default function Employee() {
                 <div className="wsum"><div><b>{activeDays}/7</b><small>active days</small></div><div><b>{week.filter((w) => w.h >= GOAL).length}</b><small>8h days</small></div><div><b>{doneWeek}</b><small>tasks done</small></div></div>
                 <div className="wk">{week.map((w) => <div key={w.a} className={(w.a === d0 ? 'today ' : '') + (w.h >= GOAL ? 'met' : '')} title={`${w.l}: ${hm(w.h)}`}><small>{w.h ? hrs(w.h) : ''}</small><i style={{ height: Math.round((w.h / weekMax) * 110) + 'px' }} />{w.a === d0 ? 'Today' : w.l}</div>)}</div>
                 <div className="wleg"><span><i />Worked</span><span><i className="met" />Hit 8h goal</span></div></div>
+              {supOpen.length > 0 && <div className="card"><div className="row sp"><h2 style={{ margin: 0 }}>You’re supervising</h2><button className="btn ghost sm" onClick={() => setTab('supervise')}>See all</button></div>{supOpen.slice(0, 3).map((t) => <div key={t.id} className="duerow"><div style={{ minWidth: 0 }}><strong>{t.title}</strong><small style={{ color: 'var(--mu)' }}>{userOf(t.assignee)?.name || '—'} · {t.status.replace('_', ' ')}</small></div>{dueTag(t)}</div>)}</div>}
               <div className="card"><h2>Due soon</h2>{dueSoon.slice(0, 5).map((t) => <div key={t.id} className="duerow"><div style={{ minWidth: 0 }}><strong>{t.title}</strong>{projOf(t.projectId) && <small style={{ color: projOf(t.projectId).color }}>{projOf(t.projectId).name}</small>}</div>{dueTag(t)}</div>)}{!dueSoon.length && <div className="empty">Nothing due this week. 🎉</div>}</div>
               <div className="card"><h2>Announcements</h2>{[...announcements].reverse().slice(0, 3).map((a) => <div className="ann" key={a.id}><strong>{a.title}</strong><p className="prose clamp">{a.body}</p><small style={{ color: 'var(--mu3)' }}>{ago(a.createdAt, now)}</small></div>)}{!announcements.length && <div className="empty">No announcements.</div>}</div>
               <div className="card"><h2>Upcoming meetings</h2>{upcoming.slice(0, 3).map(meet)}{!upcoming.length && <div className="empty">No meetings scheduled.</div>}</div></div>
@@ -123,6 +136,15 @@ export default function Employee() {
 
         {tab === 'board' && <div className="kan">{[['To do', (t) => t.status === 'todo'], ['In progress', (t) => ['in_progress', 'paused'].includes(t.status)], ['Done', (t) => t.status === 'done']].map(([l, f]) => (
           <div className="kcol" key={l}><h3>{l}<span>{sorted.filter(f).length}</span></h3>{sorted.filter(f).map((t) => taskCard(t))}{!sorted.some(f) && <div className="empty" style={{ padding: 18, fontSize: 12.5 }}>Nothing here.</div>}</div>))}</div>}
+
+        {tab === 'supervise' && <>
+          <div className="grid g4" style={{ marginBottom: 20 }}>
+            <Stat label="Open" value={supOpen.length} icon="board" c="var(--cy)" hint={`${sup.length} supervised in all`} />
+            <Stat label="Being worked on" value={sup.filter((t) => t.sessions.some((x) => !x.e)).length} icon="play" c="var(--gr)" hint="Timer running right now" />
+            <Stat label="Overdue" value={supOpen.filter((t) => t.due && dueOf(t.due).n < 0).length} icon="calendar" c="var(--rd)" hint="Past their due date" />
+            <Stat label="Done" value={sup.length - supOpen.length} icon="check" c="var(--vi)" hint={`${hm(workedMs(sup, now))} logged in all`} pct={sup.length ? ((sup.length - supOpen.length) / sup.length) * 100 : 0} />
+          </div>
+          {sup.map(supCard)}{!sup.length && <div className="empty">You aren’t supervising any tasks.</div>}</>}
 
         {tab === 'projects' && (projects.length ? [...projects].sort((a, b) => (a.status === 'done') - (b.status === 'done') || b.createdAt - a.createdAt).map(projectCard) : <div className="empty">You haven’t been added to a project yet.</div>)}
 

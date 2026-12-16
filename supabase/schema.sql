@@ -8,7 +8,7 @@ create table if not exists public.users (
   name        text not null,
   email       text not null unique,
   password    text not null,                      -- scrypt$N$r$p$salt$hash (legacy sha256 hex is upgraded on login)
-  role        text not null default 'employee' check (role in ('admin', 'employee')),
+  role        text not null default 'employee' check (role in ('admin', 'employee', 'dgm')),
   avatar      text,                               -- data:image/... URL, or null
   last_seen   bigint not null default 0,
   created_at  bigint not null
@@ -16,6 +16,16 @@ create table if not exists public.users (
 
 -- Existing projects: add the avatar column if this schema was run before.
 alter table public.users add column if not exists avatar text;
+-- Existing projects: allow the DGM (Deputy General Manager) role.
+alter table public.users drop constraint if exists users_role_check;
+alter table public.users add constraint users_role_check check (role in ('admin', 'employee', 'dgm'));
+-- There is exactly one DGM account (created with npm run dgm:setup). Skipped, with a notice,
+-- if an older database already holds several: remove the extras, then re-run this file.
+do $$ begin
+  create unique index if not exists users_one_dgm on public.users (role) where role = 'dgm';
+exception when unique_violation then
+  raise notice 'More than one DGM account exists; users_one_dgm was not created.';
+end $$;
 
 -- Tasks -------------------------------------------------------------------
 create table if not exists public.tasks (
@@ -96,6 +106,8 @@ create table if not exists public.projects (
 alter table public.tasks add column if not exists project_id text;
 -- Scheduled pause ("hold"): epoch ms at which a running task pauses itself.
 alter table public.tasks add column if not exists pause_at bigint;
+-- Supervisors: employees who follow a task (read-only) on top of its assignee.
+alter table public.tasks add column if not exists supervisors text[] not null default '{}';
 
 -- Reminders ---------------------------------------------------------------
 create table if not exists public.reminders (
@@ -142,6 +154,31 @@ create table if not exists public.notifs (
   read        boolean not null default false
 );
 
+-- DGM notes ----------------------------------------------------------------
+-- Private notes on the DGM dashboard. Only their owner reads or changes them.
+create table if not exists public.notes (
+  id          text primary key,
+  user_id     text not null,
+  title       text not null default '',
+  body        text not null,
+  color       text not null default '#8B7BFF',
+  pinned      boolean not null default false,
+  created_at  bigint not null,
+  updated_at  bigint not null
+);
+
+-- DGM files ----------------------------------------------------------------
+-- Private files on the DGM dashboard (at most 2 MB each), stored as base64.
+create table if not exists public.files (
+  id          text primary key,
+  user_id     text not null,
+  name        text not null,
+  type        text not null default 'application/octet-stream',
+  size        bigint not null,
+  data        text not null,
+  created_at  bigint not null
+);
+
 -- Sessions ----------------------------------------------------------------
 -- Server-side sign-in sessions. `id` is an HMAC (keyed with AUTH_SECRET) of the random
 -- cookie value, never the cookie itself. Deleting a row signs that browser out; deleting
@@ -186,6 +223,11 @@ create index if not exists meetings_attendees_idx on public.meetings using gin (
 create index if not exists projects_teams_idx on public.projects using gin (teams);
 create index if not exists projects_members_idx on public.projects using gin (members);
 create index if not exists tasks_project_idx on public.tasks (project_id);
+create index if not exists tasks_supervisors_idx on public.tasks using gin (supervisors);
+create index if not exists notes_user_idx on public.notes (user_id, updated_at desc);
+create index if not exists files_user_idx on public.files (user_id, created_at desc);
+create index if not exists reports_created_idx on public.reports (created_at);
+create index if not exists breaks_s_idx on public.breaks (s);
 
 -- Length limits ------------------------------------------------------------
 -- The app validates these before writing; the database enforces them too, as
@@ -214,7 +256,12 @@ begin
       ('reminders',     'text',        150),
       ('meetings',      'title',       150),
       ('meetings',      'description', 750),
-      ('meetings',      'link',        2048)
+      ('meetings',      'link',        2048),
+      ('notes',         'title',       150),
+      ('notes',         'body',        5000),
+      ('files',         'name',        150),
+      ('files',         'type',        100),
+      ('files',         'data',        2800000)
     ) as t(tbl, col, max_len)
   loop
     if exists (
@@ -250,6 +297,8 @@ alter table public.meetings      enable row level security;
 alter table public.notifs        enable row level security;
 alter table public.sessions      enable row level security;
 alter table public.audit         enable row level security;
+alter table public.notes         enable row level security;
+alter table public.files         enable row level security;
 
 -- Value checks -------------------------------------------------------------
 -- NOT VALID: enforced for every new or changed row, without failing on old rows.

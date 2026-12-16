@@ -62,10 +62,10 @@ export function askHidden(prompt) {
 
 // Returns a password hash to store, from (in order) a ready-made hash,
 // a plaintext password in the environment, or an interactive prompt.
-// Used only for the admin account, so it applies ADMIN_PASSWORD_MIN.
-export async function resolvePasswordHash({ password = '', passwordHash = '', prompt, email = '' }) {
+// Defaults are the admin account's (ADMIN_PASSWORD_MIN); the DGM script passes its own.
+export async function resolvePasswordHash({ password = '', passwordHash = '', prompt, email = '', name = 'admin', min = ADMIN_PASSWORD_MIN, hashVar = 'ADMIN_PASSWORD_HASH' }) {
   if (passwordHash) {
-    if (!isPasswordHash(passwordHash)) exitWith('ADMIN_PASSWORD_HASH must be a scrypt hash or a 64-character SHA-256 hex string.');
+    if (!isPasswordHash(passwordHash)) exitWith(`${hashVar} must be a scrypt hash or a 64-character SHA-256 hex string.`);
     return passwordHash;
   }
   if (!password) {
@@ -73,9 +73,9 @@ export async function resolvePasswordHash({ password = '', passwordHash = '', pr
     const confirm = await askHidden('Confirm password: ');
     if (password !== confirm) exitWith('Passwords do not match.');
   }
-  if (password.length < ADMIN_PASSWORD_MIN) exitWith(`Use at least ${ADMIN_PASSWORD_MIN} characters for the admin password.`);
+  if (password.length < min) exitWith(`Use at least ${min} characters for the ${name} password.`);
   if (password.length > PASSWORD_MAX) exitWith(`Use at most ${PASSWORD_MAX} characters.`);
-  const problem = passwordProblem(password, { email, name: 'admin' });
+  const problem = passwordProblem(password, { email, name });
   if (problem) exitWith(problem + '.');
   return hashPassword(password);
 }

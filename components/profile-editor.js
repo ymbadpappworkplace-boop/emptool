@@ -2,7 +2,7 @@
 // Edits a user's photo, and — depending on who is editing — their name, email
 // and password.
 //   self + employee : photo only (the admin manages names)
-//   self + admin    : name + photo
+//   self + admin/dgm: name + photo
 //   admin → employee: name, email, optional new password, photo
 import { useEffect, useRef, useState } from 'react';
 import { TextInput, useForm } from '@/components/form';
@@ -13,7 +13,7 @@ const PHOTO_ONLY = {};
 const fromUser = (u) => ({ name: u.name || '', email: u.email || '', password: '' });
 
 export function ProfileEditor({ user, act, self = false, onDone }) {
-  const lockedName = self && user.role !== 'admin';
+  const lockedName = self && user.role !== 'admin' && user.role !== 'dgm';
   const schema = lockedName ? PHOTO_ONLY : self ? SCHEMAS.profile : SCHEMAS.employeeUpdate;
   const form = useForm(schema, fromUser(user));
   const [avatar, setAvatar] = useState(user.avatar || '');

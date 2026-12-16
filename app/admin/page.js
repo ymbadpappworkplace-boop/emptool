@@ -76,8 +76,8 @@ export default function Admin() {
   const it = ed && LIST[ed.k].find((x) => x.id === ed.id), back = () => setEd({ ...ed, edit: false });
   const editor = () => { const k = ed.k + ed.id, p = { act, onDone: back };
     switch (ed.k) {
-      case 'task': return <TaskEditForm key={k} {...p} task={it} users={users} teams={teams} projects={projects} group={group(it).length} />;
-      case 'meeting': return <MeetingForm key={k} {...p} meeting={it} users={users} teams={teams} now={now} />;
+      case 'task': return <TaskEditForm key={k} {...p} task={it} users={users} teams={teams} projects={projects} group={group(it).length} noSup={noSup} />;
+      case 'meeting': return <MeetingForm key={k} {...p} meeting={it} users={users} teams={teams} now={now} noDesc={noDesc} />;
       case 'team': return <TeamForm key={k} {...p} team={it} users={users} />;
       case 'project': return <ProjectForm key={k} {...p} project={it} users={users} teams={teams} />;
       case 'leave': return <LeaveEditForm key={k} {...p} leave={it} />;
@@ -89,7 +89,7 @@ export default function Admin() {
       return <>
         <div className="row wrap"><span className={'chip ' + t.status}>{TSTATUS[t.status]}</span><span className={'chip ' + t.priority}>{t.priority} priority</span>{t.projectId && PJ(t.projectId) && <span className="tag" style={{ '--c': PJ(t.projectId).color }}><Icon n="folder" size={11} />{PJ(t.projectId).name}</span>}{t.teamId && T(t.teamId) && <span className="tag" style={{ '--c': T(t.teamId).color }}>{T(t.teamId).name}</span>}</div>
         <p className="prose" style={{ margin: '14px 0' }}>{t.description || <span style={{ color: 'var(--mu)' }}>No description.</span>}</p>
-        <div className="card">{kv('Assigned to', who(t.assignee))}{kv('Due', t.due || '—')}{kv('Created', dt(t.createdAt))}{kv('Started', t.startedAt ? dt(t.startedAt) : '—')}{kv('Finished', t.doneAt ? dt(t.doneAt) : '—')}{kv('Time logged', hm(workedMs([t], now)))}{t.pauseAt && kv('Scheduled pause', time(t.pauseAt))}</div>
+        <div className="card">{kv('Assigned to', who(t.assignee))}{kv('Supervisors', t.supervisors?.length ? <span className="row wrap" style={{ gap: 10, justifyContent: 'flex-end' }}>{t.supervisors.map((id) => <span key={id}>{who(id)}</span>)}</span> : <button className="lnk" onClick={() => view('task', t.id, true)}>None · add</button>)}{kv('Due', t.due || '—')}{kv('Created', dt(t.createdAt))}{kv('Started', t.startedAt ? dt(t.startedAt) : '—')}{kv('Finished', t.doneAt ? dt(t.doneAt) : '—')}{kv('Time logged', hm(workedMs([t], now)))}{t.pauseAt && kv('Scheduled pause', time(t.pauseAt))}</div>
         {!!g.length && <><h2>Also assigned to</h2>{g.map((x) => <div key={x.id} className="tcard row sp"><span className="row" style={{ gap: 8 }}><Avatar name={U(x.assignee)?.name || '?'} avatar={U(x.assignee)?.avatar} size={24} />{U(x.assignee)?.name}</span><span className="row"><small style={{ color: 'var(--mu)' }}>{hm(workedMs([x], now))}</small><span className={'chip ' + x.status}>{TSTATUS[x.status]}</span><button className="ico" aria-label="Open" onClick={() => view('task', x.id)}><Icon n="eye" size={15} /></button></span></div>)}</>}
         <h2>Work sessions</h2><div className="card">{t.sessions.length ? [...t.sessions].reverse().map((x, i) => <div key={i} className="kv"><span>{dateStr(x.s)} · {time(x.s)} – {x.e ? time(x.e) : 'now'}</span><b>{hm((x.e || now) - x.s)}</b></div>) : <div className="empty">Not started yet.</div>}</div>
         {!!tr.length && <><h2>Reports on this task</h2>{tr.map((r) => <div key={r.id} className="tcard"><small style={{ color: 'var(--mu)' }}>{dt(r.createdAt)}</small>{r.title && <h3 style={{ marginTop: 4 }}>{r.title}</h3>}<p className="prose">{r.text}</p></div>)}</>}
@@ -126,6 +126,8 @@ export default function Admin() {
     default: return <><p className="prose">{it.body}</p><div className="card" style={{ marginTop: 14 }}>{kv('Audience', it.teamId ? T(it.teamId)?.name || 'Removed team' : 'Everyone')}{kv('Published', dt(it.createdAt))}</div></>;
   } };
   const [kName, kDel, kAsk, kDone] = ed ? KINDS[ed.k] : [];
+  // Features whose column the database doesn't have yet (schema.sql not re-run): their fields are switched off.
+  const missing = s.schemaMissing || [], noSup = missing.includes('tasks.supervisors'), noDesc = missing.includes('meetings.description');
 
   return (
     <>
@@ -150,9 +152,9 @@ export default function Admin() {
         {tab === 'employees' && <>
           <EmployeeForm act={act} />
           <div className="card" style={{ overflow: 'auto' }}><table><thead><tr><th>Employee</th><th>Status</th><th>Today</th><th>Total</th><th>Idle</th><th>Focus</th><th>Done</th><th /></tr></thead><tbody>
-            {rows.map(({ u, today, total, done, all, on, idle, score }) => <tr key={u.id}><td><div className="row"><Avatar name={u.name} avatar={u.avatar} on={on} size={34} /><div><strong>{u.name}</strong><div style={{ color: 'var(--mu)', fontSize: 12 }}>{u.email}</div></div></div></td>
+            {rows.map(({ u, today, total, done, all, on, idle, score }) => <tr key={u.id}><td><div className="row"><Avatar name={u.name} avatar={u.avatar} on={on} size={34} /><div><strong>{u.name}</strong>{u.role === 'dgm' && <span className="chip dgm" style={{ marginLeft: 8 }}>DGM</span>}<div style={{ color: 'var(--mu)', fontSize: 12 }}>{u.email}</div></div></div></td>
               <td>{status(u)}</td><td>{hm(today)}</td><td>{hm(total)}</td><td>{hm(idle)}</td><td><div className="bar" style={{ width: 70 }}><i style={{ width: score + '%' }} /></div><small>{score}%</small></td><td>{done}/{all}</td>
-              <td><div className="row"><button className="btn ghost sm" onClick={() => setSel(u.id)}>Details</button><button className="ico" onClick={() => confirm(`Delete ${u.name} and their tasks?`) && act('employee/delete', { id: u.id }, 'Employee removed')}><Icon n="trash" /></button></div></td></tr>)}
+              <td><div className="row"><button className="btn ghost sm" onClick={() => setSel(u.id)}>Details</button>{u.role !== 'dgm' && <button className="ico" aria-label={`Delete ${u.name}`} onClick={() => confirm(`Delete ${u.name} and their tasks?`) && act('employee/delete', { id: u.id }, 'Employee removed')}><Icon n="trash" /></button>}</div></td></tr>)}
           </tbody></table>{!rows.length && <div className="empty">No employees yet.</div>}</div></>}
 
         {tab === 'teams' && <>
@@ -171,14 +173,14 @@ export default function Admin() {
           {!projects.length && <div className="empty">No projects yet. Create one above, then add teams or people to it.</div>}</>}
 
         {tab === 'tasks' && <>
-          <TaskForm act={act} users={users} teams={teams} projects={projects} project={pf} />
+          <TaskForm act={act} users={users} teams={teams} projects={projects} project={pf} noSup={noSup} />
           {!!projects.length && <div className="row wrap" style={{ marginBottom: 12 }}><label style={{ margin: 0 }}>Show</label><select style={{ margin: 0, width: 'auto' }} value={pf} onChange={(e) => setPf(e.target.value)}><option value="">All tasks</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
           <div className="card" style={{ overflow: 'auto' }}><table><thead><tr><th>Task</th><th>Employee</th><th>Status</th><th>Time</th><th>Due</th><th /></tr></thead><tbody>
-            {[...shownTasks].reverse().map((t) => <tr key={t.id}><td><button className="lnk" onClick={() => view('task', t.id)}>{t.title}</button> <span className={'chip ' + t.priority}>{t.priority}</span> {t.projectId && PJ(t.projectId) && <span className="tag" style={{ '--c': PJ(t.projectId).color }}><Icon n="folder" size={11} />{PJ(t.projectId).name}</span>} {t.teamId && T(t.teamId) && <span className="tag" style={{ '--c': T(t.teamId).color }}>{T(t.teamId).name}</span>}</td><td>{U(t.assignee)?.name}</td><td><span className={'chip ' + t.status}>{t.status.replace('_', ' ')}</span></td><td>{hm(workedMs([t], now))}</td><td>{t.due || '—'}</td>
+            {[...shownTasks].reverse().map((t) => <tr key={t.id}><td><button className="lnk" onClick={() => view('task', t.id)}>{t.title}</button> <span className={'chip ' + t.priority}>{t.priority}</span> {t.projectId && PJ(t.projectId) && <span className="tag" style={{ '--c': PJ(t.projectId).color }}><Icon n="folder" size={11} />{PJ(t.projectId).name}</span>} {t.teamId && T(t.teamId) && <span className="tag" style={{ '--c': T(t.teamId).color }}>{T(t.teamId).name}</span>}</td><td>{U(t.assignee)?.name}{!!t.supervisors?.length && <div title={'Supervised by ' + t.supervisors.map((id) => U(id)?.name || '?').join(', ')}><small style={{ color: 'var(--mu)' }}><Icon n="eye" size={11} /> {t.supervisors.length === 1 ? U(t.supervisors[0])?.name || '1 supervisor' : `${t.supervisors.length} supervisors`}</small></div>}</td><td><span className={'chip ' + t.status}>{t.status.replace('_', ' ')}</span></td><td>{hm(workedMs([t], now))}</td><td>{t.due || '—'}</td>
               <td><div className="row" style={{ gap: 2 }}>{vbtns('task', t.id, t.title)}<button className="ico" aria-label="Delete task" onClick={() => confirm(`Delete “${t.title}” for ${U(t.assignee)?.name || 'this employee'}?`) && act('task/delete', { id: t.id }, 'Task deleted')}><Icon n="trash" /></button></div></td></tr>)}
           </tbody></table>{!shownTasks.length && <div className="empty">{pf ? 'No tasks in this project yet.' : 'No tasks yet.'}</div>}</div></>}
 
-        {tab === 'meetings' && <div className="grid g2"><MeetingForm act={act} users={users} teams={teams} now={now} />
+        {tab === 'meetings' && <div className="grid g2"><MeetingForm act={act} users={users} teams={teams} now={now} noDesc={noDesc} />
           <div><h2>Scheduled</h2>{[...meetings].sort((a, b) => (a.at < now) - (b.at < now) || (a.at < now ? b.at - a.at : a.at - b.at)).map((m) => <div className="meet" key={m.id}><div style={{ flex: 1, minWidth: 0 }}><button className="lnk" onClick={() => view('meeting', m.id)}>{m.title}</button>{m.at < now && <span className="chip low" style={{ marginLeft: 8 }}>past</span>}{m.teamId && T(m.teamId) && <span className="tag" style={{ '--c': T(m.teamId).color, marginLeft: 8 }}>{T(m.teamId).name}</span>}<div className="sub" style={{ margin: '2px 0 6px', fontSize: 12 }}>{dt(m.at)} · {m.duration} min · {m.attendees.length} invited</div>{m.description && <p className="sub clip" style={{ margin: '0 0 6px', fontSize: 13, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{m.description}</p>}<div className="row" style={{ gap: 4 }}>{m.attendees.slice(0, 6).map((id) => <Avatar key={id} name={U(id)?.name || '?'} avatar={U(id)?.avatar} size={24} />)}{m.attendees.length > 6 && <small>+{m.attendees.length - 6}</small>}</div></div>
             <div className="row" style={{ gap: 2 }}>{vbtns('meeting', m.id, m.title)}<button className="ico" aria-label="Cancel meeting" onClick={() => confirm(`Cancel “${m.title}”?`) && act('meeting/delete', { id: m.id }, 'Meeting cancelled')}><Icon n="trash" /></button></div></div>)}{!meetings.length && <div className="empty">No meetings scheduled.</div>}</div></div>}
 
@@ -210,7 +212,9 @@ export default function Admin() {
       {su && <div className="scrim" onClick={() => { setSel(null); setDay(null); }} />}
       {su && <div className="drawer">
         <div className="row sp"><div className="row"><Avatar name={su.name} avatar={su.avatar} on={isOnline(su, now)} size={52} /><div><h2 style={{ fontSize: 22, margin: 0 }}>{su.name}</h2><div className="sub" style={{ margin: 0 }}>{su.email}</div></div></div><button className="btn ghost sm" onClick={() => { setSel(null); setDay(null); }}>Close</button></div>
-        <div className="card" style={{ marginTop: 20 }}><h2>Edit employee</h2><ProfileEditor user={su} act={act} /></div>
+        {su.role === 'dgm'
+          ? <div className="card" style={{ marginTop: 20 }}><h2>DGM account <span className="chip dgm" style={{ marginLeft: 6 }}>DGM</span></h2><p className="sub" style={{ margin: 0 }}>The Deputy General Manager assigns and manages tasks, decides leave, and runs announcements and meetings. You can still give them tasks. Their email and password change with <code>npm run dgm:setup</code> on the server.</p></div>
+          : <div className="card" style={{ marginTop: 20 }}><h2>Edit employee</h2><ProfileEditor user={su} act={act} /></div>}
         <div className="row" style={{ margin: '20px 0' }}><label style={{ margin: 0 }}>Day</label><input type="date" style={{ margin: 0, width: 180 }} value={ymd(dd)} max={ymd(now)} onChange={(e) => e.target.value && setDay(new Date(e.target.value + 'T12:00').getTime())} /></div>
         {(() => { const a = dayStart(dd), b = Math.min(a + 864e5, now), Tk = mtk(su.id), B = mbr(su.id), ev = events(Tk, B, a, b);
           return <>
