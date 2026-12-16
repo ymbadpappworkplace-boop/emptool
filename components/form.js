@@ -159,7 +159,8 @@ export function SelectField({ label, value, onChange, error, required, hint, chi
 // ---- Form card -------------------------------------------------------------
 // A card with a title, the fields, and a submit button. Enter submits from
 // single-line inputs; `busy` prevents double submits.
-export function FormCard({ title, onSubmit, busy, submitLabel, busyLabel = 'Saving…', children }) {
+// `onCancel` adds a Cancel button (used by the edit forms).
+export function FormCard({ title, onSubmit, busy, submitLabel, busyLabel = 'Saving…', onCancel, children }) {
   const handle = (e) => {
     e.preventDefault();
     if (!busy) onSubmit();
@@ -168,23 +169,42 @@ export function FormCard({ title, onSubmit, busy, submitLabel, busyLabel = 'Savi
     <form className="card" noValidate onSubmit={handle}>
       {title && <h2>{title}</h2>}
       {children}
-      <button className="btn" type="submit" disabled={busy}>{busy ? busyLabel : submitLabel}</button>
+      <div className="row">
+        <button className="btn" type="submit" disabled={busy}>{busy ? busyLabel : submitLabel}</button>
+        {onCancel && <button className="btn ghost" type="button" onClick={onCancel} disabled={busy}>Cancel</button>}
+      </div>
     </form>
   );
 }
 
 // ---- Member picker ---------------------------------------------------------
-export function MemberPicker({ users, value, onChange }) {
+// Long lists (or `search`) get a filter box plus "All" / "None" for what is shown.
+export function MemberPicker({ users, value, onChange, empty = 'No employees yet.', search }) {
+  const [q, setQ] = useState('');
   const toggle = (id) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
-  if (!users.length) return <p className="sub" style={{ margin: '0 0 12px' }}>No employees yet.</p>;
+  if (!users.length) return <p className="sub" style={{ margin: '0 0 12px' }}>{empty}</p>;
+  const tools = search ?? users.length > 8;
+  const shown = q ? users.filter((u) => (u.name + ' ' + (u.email || '')).toLowerCase().includes(q.trim().toLowerCase())) : users;
+  const ids = shown.map((u) => u.id);
   return (
-    <div className="pick">
-      {users.map((u) => (
-        <label key={u.id}>
-          <input type="checkbox" checked={value.includes(u.id)} onChange={() => toggle(u.id)} />
-          {u.name}
-        </label>
-      ))}
-    </div>
+    <>
+      {tools && (
+        <div className="row" style={{ marginBottom: 8 }}>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${users.length}…`} aria-label="Filter list" style={{ margin: 0, flex: 1 }} />
+          <button type="button" className="btn ghost sm" onClick={() => onChange([...new Set([...value, ...ids])])}>All</button>
+          <button type="button" className="btn ghost sm" onClick={() => onChange(value.filter((id) => !ids.includes(id)))}>None</button>
+          <small style={{ color: 'var(--mu)', whiteSpace: 'nowrap' }}>{value.filter((id) => users.some((u) => u.id === id)).length} picked</small>
+        </div>
+      )}
+      <div className="pick">
+        {shown.map((u) => (
+          <label key={u.id}>
+            <input type="checkbox" checked={value.includes(u.id)} onChange={() => toggle(u.id)} />
+            {u.name}
+          </label>
+        ))}
+        {!shown.length && <p className="sub" style={{ margin: 0 }}>No match.</p>}
+      </div>
+    </>
   );
 }

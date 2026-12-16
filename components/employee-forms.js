@@ -1,5 +1,6 @@
 'use client';
 // Forms on the employee screens. Limits and messages come from lib/validation.js.
+import { useState } from 'react';
 import { FormCard, SelectField, TextArea, TextInput, useForm } from '@/components/form';
 import { SCHEMAS } from '@/lib/validation';
 import { localInput, ymd } from '@/lib/client';
@@ -60,5 +61,24 @@ export function ReminderForm({ act, now }) {
         ))}
       </div>
     </FormCard>
+  );
+}
+
+// "Pause at 4:45": schedules an automatic pause on a task (e.g. before the office closes).
+// Module-level on purpose: the page re-renders every tick and would reset a nested component.
+export function HoldControl({ task, act, now }) {
+  const [v, setV] = useState('');
+  const at = () => { const [h, m] = v.split(':').map(Number), d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
+  if (task.pauseAt) return (
+    <span className="row" style={{ gap: 6 }}>
+      <span className="tag" style={{ '--c': '#FFB547' }}>Pauses at {new Date(task.pauseAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+      <button type="button" className="btn ghost sm" onClick={() => act('task/hold', { id: task.id }, 'Scheduled pause cancelled')}>Cancel</button>
+    </span>
+  );
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <input type="time" value={v} onChange={(e) => setV(e.target.value)} aria-label="Pause this task at" style={{ width: 118, padding: '6px 10px', margin: 0 }} />
+      <button type="button" className="btn ghost sm" disabled={!v} onClick={() => act('task/hold', { id: task.id, at: at() }, 'Pause scheduled').then((ok) => ok && setV(''))}>Pause at</button>
+    </span>
   );
 }

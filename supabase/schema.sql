@@ -78,6 +78,25 @@ create table if not exists public.teams (
   created_at  bigint not null
 );
 
+-- Projects ----------------------------------------------------------------
+-- A project groups whole teams and/or individual employees. Tasks can belong
+-- to one project (tasks.project_id).
+create table if not exists public.projects (
+  id           text primary key,
+  name         text not null,
+  description  text not null default '',
+  color        text not null default '#8B7BFF',
+  status       text not null default 'active' check (status in ('active', 'on_hold', 'done')),
+  due          text,
+  teams        text[] not null default '{}',
+  members      text[] not null default '{}',
+  created_at   bigint not null
+);
+
+alter table public.tasks add column if not exists project_id text;
+-- Scheduled pause ("hold"): epoch ms at which a running task pauses itself.
+alter table public.tasks add column if not exists pause_at bigint;
+
 -- Reminders ---------------------------------------------------------------
 create table if not exists public.reminders (
   id         text primary key,
@@ -109,6 +128,9 @@ create table if not exists public.meetings (
   soon        boolean not null default false
 );
 
+-- Existing projects: meetings gained a description (agenda, notes).
+alter table public.meetings add column if not exists description text not null default '';
+
 -- Notifications -----------------------------------------------------------
 create table if not exists public.notifs (
   id          text primary key,
@@ -120,7 +142,36 @@ create table if not exists public.notifs (
   read        boolean not null default false
 );
 
+-- Sessions ----------------------------------------------------------------
+-- Server-side sign-in sessions. `id` is an HMAC (keyed with AUTH_SECRET) of the random
+-- cookie value, never the cookie itself. Deleting a row signs that browser out; deleting
+-- a user removes all of their sessions.
+create table if not exists public.sessions (
+  id          text primary key,
+  user_id     text not null references public.users (id) on delete cascade,
+  created_at  bigint not null,
+  expires_at  bigint not null
+);
+
+-- Audit log ---------------------------------------------------------------
+-- Security events: sign-ins (ok / fail / locked), sign-outs, refused admin
+-- actions, and every admin or profile change. Kept for 180 days. Never holds
+-- passwords or photos. Read it in the Supabase Table Editor.
+create table if not exists public.audit (
+  id      text primary key,
+  at      bigint not null,
+  actor   text,
+  action  text not null,
+  target  text,
+  ip      text,
+  detail  text
+);
+
 -- Indexes -----------------------------------------------------------------
+create index if not exists sessions_user_idx on public.sessions (user_id, created_at desc);
+create index if not exists sessions_expiry_idx on public.sessions (expires_at);
+create index if not exists audit_at_idx on public.audit (at desc);
+create index if not exists audit_actor_idx on public.audit (actor, at desc);
 create index if not exists tasks_assignee_idx on public.tasks (assignee);
 create index if not exists tasks_status_idx on public.tasks (status);
 create index if not exists breaks_user_idx on public.breaks (user_id);
@@ -132,6 +183,9 @@ create index if not exists reminders_due_idx on public.reminders (fired, remind_
 create index if not exists meetings_due_idx on public.meetings (soon, meet_at);
 create index if not exists teams_members_idx on public.teams using gin (members);
 create index if not exists meetings_attendees_idx on public.meetings using gin (attendees);
+create index if not exists projects_teams_idx on public.projects using gin (teams);
+create index if not exists projects_members_idx on public.projects using gin (members);
+create index if not exists tasks_project_idx on public.tasks (project_id);
 
 -- Length limits ------------------------------------------------------------
 -- The app validates these before writing; the database enforces them too, as
@@ -146,7 +200,10 @@ begin
     select * from (values
       ('users',         'name',        40),
       ('users',         'email',       40),
+      ('users',         'avatar',      400000),
       ('teams',         'name',        40),
+      ('projects',      'name',        40),
+      ('projects',      'description', 750),
       ('tasks',         'title',       150),
       ('tasks',         'description', 750),
       ('reports',       'title',       150),
@@ -156,6 +213,7 @@ begin
       ('leaves',        'reason',      750),
       ('reminders',     'text',        150),
       ('meetings',      'title',       150),
+      ('meetings',      'description', 750),
       ('meetings',      'link',        2048)
     ) as t(tbl, col, max_len)
   loop
@@ -185,12 +243,40 @@ alter table public.breaks        enable row level security;
 alter table public.reports       enable row level security;
 alter table public.leaves        enable row level security;
 alter table public.teams         enable row level security;
+alter table public.projects      enable row level security;
 alter table public.reminders     enable row level security;
 alter table public.announcements enable row level security;
 alter table public.meetings      enable row level security;
 alter table public.notifs        enable row level security;
+alter table public.sessions      enable row level security;
+alter table public.audit         enable row level security;
+
+-- Value checks -------------------------------------------------------------
+-- NOT VALID: enforced for every new or changed row, without failing on old rows.
+do $$
+declare c record;
+begin
+  for c in
+    select * from (values
+      ('tasks',  'tasks_priority_chk',  'priority in (''low'', ''medium'', ''high'')'),
+      ('leaves', 'leaves_status_chk',   'status in (''pending'', ''approved'', ''rejected'')'),
+      ('breaks', 'breaks_type_chk',     'type in (''break'', ''lunch'', ''idle'')')
+    ) as t(tbl, name, expr)
+  loop
+    if not exists (select 1 from pg_constraint where conname = c.name and conrelid = ('public.' || c.tbl)::regclass) then
+      execute format('alter table public.%I add constraint %I check (%s) not valid', c.tbl, c.name, c.expr);
+    end if;
+  end loop;
+end $$;
 
 -- Permissions -------------------------------------------------------------
+-- Browser-facing roles get nothing: RLS already denies them (no policies), and
+-- this removes the table privileges too, so a future mistake can't expose data.
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+
 -- Some Supabase projects do not apply the default grants to service_role.
 -- Without these, server requests fail with "permission denied for table ...".
 grant usage on schema public to service_role;
@@ -198,6 +284,10 @@ grant select, insert, update, delete on all tables in schema public to service_r
 grant usage, select on all sequences in schema public to service_role;
 alter default privileges in schema public grant select, insert, update, delete on tables to service_role;
 alter default privileges in schema public grant usage, select on sequences to service_role;
+
+-- Make the Supabase API see new tables/columns right away (avoids
+-- "Could not find the table ... in the schema cache" after a migration).
+notify pgrst, 'reload schema';
 
 -- The first admin is created by `npm run db:setup`, which prompts for the
 -- email and password. No admin or password is hardcoded here.

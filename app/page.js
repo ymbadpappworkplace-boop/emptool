@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, Icon, KindIcon } from '@/lib/client';
+import { api, Icon, KindIcon, ThemeToggle } from '@/lib/client';
 import { LIMITS } from '@/lib/validation';
 export default function Login() {
   const r = useRouter(); const [f, setF] = useState({ email: '', password: '' }); const [e, setE] = useState(''); const [b, setB] = useState(false); const [show, setShow] = useState(false);
@@ -19,6 +19,7 @@ export default function Login() {
   };
   return (
     <div className="login">
+      <ThemeToggle className="ico big login-theme" />
       <div className="art"><div className="orb" />
         <div className="brand"><img className="logo" src="/logo.jpeg" alt="" /><span>FutureGen Flow</span></div>
         <h1>Know who is working, on what, <em>and for how long.</em></h1>

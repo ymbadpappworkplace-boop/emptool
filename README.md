@@ -7,7 +7,7 @@ npm run dev     # http://localhost:3000
 
 The first admin is created by `npm run db:setup`; it asks for the admin email and password. No password is stored in the code. Admin can then create employees from the Employees tab.
 
-Data is stored in **Supabase (Postgres)**. Session cookies are signed by the app, so `AUTH_SECRET` must be set in production.
+Data is stored in **Supabase (Postgres)**. Sessions are stored server-side and keyed with `AUTH_SECRET`, so it must be set in production.
 
 ## Supabase setup
 
@@ -37,7 +37,9 @@ Data is stored in **Supabase (Postgres)**. Session cookies are signed by the app
 `supabase/schema.sql` is idempotent, so you can re-run all of it in the SQL Editor after pulling new code. The current version adds:
 
 - `reports.title` — reports now have a title.
+- `projects` table and `tasks.project_id` — the Projects feature. Until this is applied the app runs with no projects, and creating one fails with a database error.
 - Length limits enforced by the database (see below). A limit is skipped with a notice if existing rows already exceed it, so old data never blocks the app.
+- `sessions` and `audit` tables — server-side sessions and the security audit log. Until it is applied, sign-in falls back to signed cookies that logout cannot revoke (the server log warns about it), so re-run the schema when you deploy this version. Everyone has to sign in again once after the upgrade.
 
 ### Admin password
 
@@ -62,11 +64,11 @@ All forms share one set of rules in `lib/validation.js`. The browser uses them f
 
 | Field | Limit |
 | --- | --- |
-| Person name, team name | 40 characters |
+| Person name, team name, project name | 40 characters |
 | Email | 40 characters, valid format, stored lowercase |
-| Password | 8–15 characters |
+| Password | 8–64 characters (12 minimum for the admin, set by the CLI). Common passwords, one repeated character, and passwords containing the account's email name or name are refused (`lib/password-policy.mjs`) |
 | Report title / announcement title / task title / meeting title | 150 characters |
-| Report details / announcement message / task description / leave reason | 750 characters |
+| Report details / announcement message / task description / project description / meeting description / leave reason | 750 characters |
 | Reminder | 150 characters |
 | Meeting link | must be `http://` or `https://` |
 
@@ -79,14 +81,20 @@ Form UI lives in `components/`:
 
 ## Security
 
-- **Passwords:** salted scrypt with constant-time comparison. Old SHA-256 hashes still work and are upgraded automatically on the next login.
-- **Sessions:** HMAC-signed, httpOnly, `SameSite=Lax`, `Secure` in production, and they expire after 7 days. A session is tied to the user's current password, so changing a password signs out that user's other sessions. The server refuses to start without an `AUTH_SECRET` of at least 32 characters in production.
-- **Login throttling:** 5 failed attempts per IP and email in 15 minutes. The counter is kept in memory, so on serverless hosting it is per instance. Put a shared limiter (for example Vercel WAF or Upstash) in front of the login route if you need a strict limit.
-- **CSRF:** every action is a POST that must come from the same origin with a JSON body. Only the read-only `state` call accepts GET.
-- **Authorisation:** admin actions are checked on the server, and employees can only act on their own tasks, reports, reminders and leave requests.
-- **Input:** every field is validated and length-limited on the server, request bodies are capped in size, links only accept http(s), and profile photos must be image data URLs.
+- **Passwords:** salted scrypt (N=2^14, r=8, p=5, the OWASP-recommended equivalent of N=2^17 that needs only 16 MB per hash) with constant-time comparison. Older hashes, including legacy SHA-256 and the earlier p=1 setting, still work and are upgraded automatically on the next login. Hash parameters read back from the database are bounds-checked. Weak passwords are refused (see Validation).
+- **Sessions:** stored server-side in the `sessions` table. The cookie holds 256 random bits, and the table stores only an HMAC of it keyed with `AUTH_SECRET`, so a leaked table or backup can't be replayed. Logout deletes the session, so a copied cookie stops working too. Changing an employee's password or email, deleting them, or running `npm run admin:password` ends all of that user's sessions. Each sign-in gets a new session id. A user can have at most 10 sessions, after which the oldest ends. Cookies are httpOnly, `SameSite=Strict`, `Secure` in production (named `__Host-sid` there, so a sibling subdomain can't plant one), and expire after 7 days. The server refuses to start without an `AUTH_SECRET` of at least 32 characters in production.
+- **Throttling:** 5 failed logins per IP + email and 20 per email (from any IP, so a forged `X-Forwarded-For` header doesn't help) in 15 minutes. Login is also capped at 30 requests per IP and 300 in total per minute, so forged addresses can't turn scrypt into a CPU exhaustion attack. Signed-in users get 240 requests per minute, plus lower per-action budgets for actions that create rows or notify others (`ACTION_LIMITS` in the API route). Unauthenticated API calls are limited to 60 per IP per minute and the health check to 30. Counters are in memory, so on serverless hosting they are per instance. Put a shared limiter (for example Vercel WAF or Upstash) in front of the API if you need a strict global limit. Note the per-email limit means someone can lock a known email out of signing in for up to 15 minutes.
+- **Lockout alerts:** when a real account hits the per-email limit, every admin gets a "Possible password guessing" notification.
+- **Audit log:** sign-ins (successful, failed and locked), sign-outs, refused admin actions, and every admin or profile change are written to the `audit` table with the actor, target and client IP. Passwords and photos are never logged. Rows are kept for 180 days. Read it in the Supabase Table Editor.
+- **CSRF:** every action is a POST that must come from the same origin (`Origin` and `Sec-Fetch-Site` are checked) with a JSON body. Only the read-only `state` call accepts GET, and the `SameSite=Strict` cookie is never sent cross-site.
+- **Authorisation:** admin actions are checked on the server, and employees can only act on their own tasks, breaks, reports, reminders and leave requests.
+- **Input:** every field is validated and length-limited on the server, and reminders are capped at 50 pending per user. Links only accept http(s). Profile photos must be PNG, JPEG, WebP or GIF data URLs whose bytes really start with that format's signature. Request bodies are capped while they are read: 4 KB for sign-in, 600 KB for the two photo routes, and 64 KB for everything else. The caller is identified before any body is read.
 - **CSV export** escapes values that start with `=`, `+`, `-` or `@` so spreadsheets do not run them as formulas.
-- **Headers:** `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, HSTS, and a CSP that blocks framing and plugins (`next.config.js`).
+- **Content-Security-Policy:** pages get a strict, per-request nonce policy from `proxy.js` with `'strict-dynamic'` and no `'unsafe-inline'` for scripts, so injected markup cannot run even if a bug lets it through. Pages therefore render per request (`await connection()` in `app/layout.js`). API responses get `default-src 'none'`.
+- **Headers:** `X-Frame-Options: DENY`, `nosniff`, a strict referrer policy, HSTS, COOP/CORP `same-origin`, `Origin-Agent-Cluster`, a tight `Permissions-Policy`, and `X-Robots-Tag: noindex` (`next.config.js`). API responses are `Cache-Control: no-store`.
+- **Database:** RLS is on with no policies, and `anon`/`authenticated` have no table privileges at all. Re-run `supabase/schema.sql` to apply this and the new enum checks.
+- **Housekeeping:** notifications older than 30 days, spent reminders older than 7 days, expired sessions and audit rows older than 180 days are deleted by the periodic sweep.
+- **Dependencies:** Next.js 16.5.1 (`npm audit` reports 0 vulnerabilities). The image optimizer is disabled because the app doesn't use it. Run `npm audit` regularly.
 - **Errors:** in production the API returns a generic message for unexpected errors. Details are only shown in development.
 
 ## Notes

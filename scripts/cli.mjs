@@ -1,6 +1,7 @@
 // Small helpers shared by the CLI scripts in this folder.
 import { stdin, stdout } from 'node:process';
 import { hashPassword, isPasswordHash } from '../lib/password.mjs';
+import { passwordProblem } from '../lib/password-policy.mjs';
 
 const args = process.argv.slice(2);
 
@@ -18,7 +19,9 @@ export function exitWith(message) {
 // Same limits the app enforces (see lib/validation.js).
 export const EMAIL_MAX = 40;
 export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 15; // keep in step with LIMITS.passwordMax in lib/validation.js
+export const PASSWORD_MAX = 64; // keep in step with LIMITS.passwordMax in lib/validation.js
+// The admin account can change everything, so its password must be longer than an employee's.
+export const ADMIN_PASSWORD_MIN = 12;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function checkEmail(email) {
@@ -59,7 +62,8 @@ export function askHidden(prompt) {
 
 // Returns a password hash to store, from (in order) a ready-made hash,
 // a plaintext password in the environment, or an interactive prompt.
-export async function resolvePasswordHash({ password = '', passwordHash = '', prompt }) {
+// Used only for the admin account, so it applies ADMIN_PASSWORD_MIN.
+export async function resolvePasswordHash({ password = '', passwordHash = '', prompt, email = '' }) {
   if (passwordHash) {
     if (!isPasswordHash(passwordHash)) exitWith('ADMIN_PASSWORD_HASH must be a scrypt hash or a 64-character SHA-256 hex string.');
     return passwordHash;
@@ -69,7 +73,9 @@ export async function resolvePasswordHash({ password = '', passwordHash = '', pr
     const confirm = await askHidden('Confirm password: ');
     if (password !== confirm) exitWith('Passwords do not match.');
   }
-  if (password.length < PASSWORD_MIN) exitWith(`Use at least ${PASSWORD_MIN} characters.`);
+  if (password.length < ADMIN_PASSWORD_MIN) exitWith(`Use at least ${ADMIN_PASSWORD_MIN} characters for the admin password.`);
   if (password.length > PASSWORD_MAX) exitWith(`Use at most ${PASSWORD_MAX} characters.`);
+  const problem = passwordProblem(password, { email, name: 'admin' });
+  if (problem) exitWith(problem + '.');
   return hashPassword(password);
 }

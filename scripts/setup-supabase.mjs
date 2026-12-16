@@ -108,6 +108,7 @@ const run = async () => {
       password: process.env.ADMIN_PASSWORD || existing.ADMIN_PASSWORD,
       passwordHash: process.env.ADMIN_PASSWORD_HASH || existing.ADMIN_PASSWORD_HASH,
       prompt: 'Admin password (hidden): ',
+      email: adminEmail,
     });
 
     const { error: seedError } = await sb.from('users').insert({

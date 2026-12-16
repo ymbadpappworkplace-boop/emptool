@@ -24,10 +24,14 @@ const run = async () => {
     password: process.env.ADMIN_PASSWORD,
     passwordHash: process.env.ADMIN_PASSWORD_HASH,
     prompt: `New password for ${admin.email} (hidden): `,
+    email: admin.email,
   });
 
   const { error: updateError } = await sb.from('users').update({ password }).eq('id', admin.id);
   if (updateError) exitWith(`Could not update the password: ${updateError.message}`);
+  // Sessions live in their own table: end them all, so a stolen cookie stops working too.
+  const { error: sessionError } = await sb.from('sessions').delete().eq('user_id', admin.id);
+  if (sessionError && !/sessions/.test(sessionError.message)) exitWith(`Password changed, but sessions could not be ended: ${sessionError.message}`);
   console.log(`Password updated for ${admin.email}. Existing sessions for this account are now signed out.`);
 };
 
