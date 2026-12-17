@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useApp, useTick, useIdle, clock, hm, hrs, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm, HoldControl } from '@/components/employee-forms';
@@ -9,6 +9,12 @@ export default function Employee() {
   useTick();
   const running = s?.tasks.find((t) => t.sessions.some((x) => !x.e));
   useIdle(!!running, act);
+  // Past days don't change between snapshots, so the streak's walk back through them runs once per snapshot, not every tick.
+  const pastStreak = useMemo(() => {
+    if (!s) return 0; const n = Date.now() + s.skew; let k = 0;
+    for (let a = dayStart(dayStart(n) - 432e5); k < 365 && workedMs(s.tasks, n, a, dayStart(a + 108e6)) > 0; a = dayStart(a - 432e5)) k++;
+    return k;
+  }, [s]);
   if (!s) return <Loader />;
   const now = Date.now() + s.skew, d0 = dayStart(now), { me, tasks, breaks, teams, users, meetings, announcements, reminders } = s;
   const onBreak = breaks.find((b) => !b.e), idle = onBreak?.type === 'idle';
@@ -26,7 +32,7 @@ export default function Employee() {
   const nextDay = (a) => dayStart(a + 108e6); // start of the following day, safe across DST changes
   const week = [...Array(7)].map((_, i) => { const a = dayStart(d0 - (6 - i) * 864e5 + 432e5); return { a, l: new Date(a).toLocaleDateString([], { weekday: 'short' }), h: workedMs(tasks, now, a, nextDay(a)) }; });
   const weekTotal = week.reduce((x, w) => x + w.h, 0), activeDays = week.filter((w) => w.h > 0).length, weekMax = Math.max(GOAL, ...week.map((w) => w.h));
-  let streak = 0; for (let i = 0, a = d0; i < 366; i++, a = dayStart(a - 432e5)) { if (workedMs(tasks, now, a, nextDay(a)) > 0) streak++; else if (i > 0) break; } // today may still be empty
+  const streak = (todayWork > 0 ? 1 : 0) + pastStreak; // today may still be empty
   const doneWeek = tasks.filter((t) => t.doneAt && t.doneAt >= week[0].a).length, logged = todayWork + todayBreak + todayIdle, focus = logged ? Math.round((todayWork / logged) * 100) : null;
   const next = sorted.find((t) => t.status !== 'done'), nextMeet = upcoming.find((m) => m.at - now < 864e5), meetIn = nextMeet && Math.round((nextMeet.at - now) / 6e4);
   // Deadline urgency, from a YYYY-MM-DD due date read in local time.

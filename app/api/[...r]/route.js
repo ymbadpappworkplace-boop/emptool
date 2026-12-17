@@ -183,13 +183,12 @@ async function audit(sb, req, actor, action, target = null, detail = null) {
   });
 }
 
-async function closeSessions(sb, userId, at) {
-  const tasks = await must(sb.from('tasks').select('id,sessions').eq('assignee', userId).eq('status', 'in_progress'));
-  for (const t of tasks) {
-    const sessions = (t.sessions || []).map((s) => (!s.e ? { ...s, e: Math.max(s.s, at) } : s));
-    await must(sb.from('tasks').update({ sessions }).eq('id', t.id));
-  }
-}
+// A task's sessions with the open one closed at `at`.
+const closeAt = (sessions, at) => (sessions || []).map((s) => (!s.e ? { ...s, e: Math.max(s.s, at) } : s));
+// The caller's running tasks (normally one). The task handlers read these first, then make all their writes at once:
+// every click costs a few round trips instead of a chain of them.
+const runningTasks = (sb, userId) => must(sb.from('tasks').select('id,title,sessions').eq('assignee', userId).eq('status', 'in_progress'));
+const pauseTasks = (sb, tasks, at) => tasks.map((t) => must(sb.from('tasks').update({ status: 'paused', sessions: closeAt(t.sessions, at) }).eq('id', t.id)));
 
 async function closeBreaks(sb, userId, at) {
   await must(sb.from('breaks').update({ e: at }).eq('user_id', userId).is('e', null));
@@ -288,13 +287,14 @@ async function projectPeople(sb, p) {
 
 // Auto-pause a running task as idle (time counted only up to `since`).
 async function applyIdle(sb, u, since, now) {
-  const t = await must(sb.from('tasks').select('*').eq('assignee', u.id).eq('status', 'in_progress').limit(1).maybeSingle());
+  const running = await runningTasks(sb, u.id), t = running[0];
   if (!t) return false;
-  await closeSessions(sb, u.id, since);
-  await must(sb.from('tasks').update({ status: 'paused' }).eq('id', t.id));
-  await must(sb.from('breaks').insert({ id: uid(), user_id: u.id, type: 'idle', task_id: t.id, s: since, e: null }));
-  await notify(sb, await adminIds(sb), 'idle', `${u.name} went idle`, `No activity for ${Math.round((now - since) / 60000)} min while working on “${t.title}”. Timer paused.`);
-  await notify(sb, [u.id], 'idle', 'Timer paused — you were idle', 'No activity for 10+ minutes without a break. Resume when you’re back.');
+  await Promise.all([
+    ...pauseTasks(sb, running, since),
+    must(sb.from('breaks').insert({ id: uid(), user_id: u.id, type: 'idle', task_id: t.id, s: since, e: null })),
+    adminIds(sb).then((ids) => notify(sb, ids, 'idle', `${u.name} went idle`, `No activity for ${Math.round((now - since) / 60000)} min while working on “${t.title}”. Timer paused.`)),
+    notify(sb, [u.id], 'idle', 'Timer paused — you were idle', 'No activity for 10+ minutes without a break. Resume when you’re back.'),
+  ]);
   return true;
 }
 
@@ -418,26 +418,32 @@ const publicRoutes = {
 
 // The full role-scoped snapshot the client renders from. Returned by `state` and,
 // so a click costs one round trip instead of two, by every signed-in action.
-async function snapshot(sb, meId, now) {
-  const [me, notifs] = await Promise.all([
+// `role` is the session's: the role's queries then start alongside the user row instead of after it
+// (and are redone only if the row says the role has changed meanwhile).
+const stateFor = (role) => (role === 'admin' ? adminState : role === 'dgm' ? dgmState : employeeState);
+async function snapshot(sb, meId, now, role) {
+  const [me, notifs, early] = await Promise.all([
     must(sb.from('users').select('*').eq('id', meId).maybeSingle()),
     must(sb.from('notifs').select('*').eq('user_id', meId).order('created_at', { ascending: false }).limit(40)),
+    role ? stateFor(role)(sb, { id: meId }, now) : null,
   ]);
   if (!me) fail('Not signed in', 401);
-  const build = me.role === 'admin' ? adminState : me.role === 'dgm' ? dgmState : employeeState;
-  return build(sb, me, now, notifs.map(mapNotif));
+  const data = role && stateFor(role) === stateFor(me.role) ? early : await stateFor(me.role)(sb, me, now);
+  return { ...data, me: pub(me), now, notifs: notifs.map(mapNotif) };
 }
 
 // The DGM sees every employee's progress, manages tasks, leave, announcements and meetings
 // (so gets all of them, leave reasons included), plus their own notes and files.
 // History is windowed (breaks 6 weeks, reports 90 days) so the snapshot stays small.
-const DGM_BREAK_DAYS = 42, DGM_REPORT_DAYS = 90;
-async function dgmState(sb, me, now, notifs) {
+// The builders below get `me` with at least its id; `snapshot` adds me, now and notifs.
+const BREAK_DAYS = 42, DGM_REPORT_DAYS = 90;
+const recentBreaks = (q, now) => q.or(`s.gte.${now - BREAK_DAYS * 864e5},e.is.null`);
+async function dgmState(sb, me, now) {
   const DAY = 864e5;
   const [users, tasks, breaks, reports, leaves, teams, announcements, meetings, reminders, projects, notes, files, missing] = await Promise.all([
     must(sb.from('users').select('*').neq('role', 'admin')),
     must(sb.from('tasks').select('*')),
-    must(sb.from('breaks').select('*').or(`s.gte.${now - DGM_BREAK_DAYS * DAY},e.is.null`)),
+    must(recentBreaks(sb.from('breaks').select('*'), now)),
     must(sb.from('reports').select('*').gte('created_at', now - DGM_REPORT_DAYS * DAY)),
     must(sb.from('leaves').select('*')),
     must(sb.from('teams').select('*')),
@@ -451,7 +457,7 @@ async function dgmState(sb, me, now, notifs) {
   ]);
   return {
     schemaMissing: missing,
-    me: pub(me), now, notifs, users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
+    users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
     reports: reports.map(mapReport), teams: teams.map(mapTeam), projects: projects.map(mapProject),
     leaves: leaves.map(mapLeave),
     announcements: announcements.map(mapAnnouncement), meetings: meetings.map(mapMeeting), reminders: reminders.map(mapReminder),
@@ -460,7 +466,7 @@ async function dgmState(sb, me, now, notifs) {
   };
 }
 
-async function adminState(sb, me, now, notifs) {
+async function adminState(sb) {
   const [users, tasks, breaks, reports, leaves, teams, announcements, meetings, projects, missing] = await Promise.all([
     must(sb.from('users').select('*').neq('role', 'admin')),
     must(sb.from('tasks').select('*')),
@@ -475,13 +481,13 @@ async function adminState(sb, me, now, notifs) {
   ]);
   return {
     schemaMissing: missing,
-    me: pub(me), now, notifs, users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
+    users: users.map(pub), tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak),
     reports: reports.map(mapReport), leaves: leaves.map(mapLeave), teams: teams.map(mapTeam), projects: projects.map(mapProject),
     announcements: announcements.map(mapAnnouncement), meetings: meetings.map(mapMeeting), reminders: [],
   };
 }
 
-async function employeeState(sb, me, now, notifs) {
+async function employeeState(sb, me, now) {
   // Teammates depend on the teams query; everything else runs alongside it.
   const teamsQ = must(sb.from('teams').select('*').contains('members', [me.id]));
   const usersQ = teamsQ.then((teams) => {
@@ -515,7 +521,7 @@ async function employeeState(sb, me, now, notifs) {
   const projectsSafeQ = unlessNoProjects(projectsQ, { list: [], pTeams: [], pUsers: [] });
   const [teams, users, tasks, breaks, reports, leaves, announcements, meetings, reminders, proj, supervising, supUsers] = await Promise.all([
     teamsQ, usersQ, tasksQ,
-    must(sb.from('breaks').select('*').eq('user_id', me.id)),
+    must(recentBreaks(sb.from('breaks').select('*').eq('user_id', me.id), now)),
     must(sb.from('reports').select('*').eq('user_id', me.id)),
     must(sb.from('leaves').select('*').eq('user_id', me.id)),
     must(sb.from('announcements').select('*')),
@@ -526,7 +532,7 @@ async function employeeState(sb, me, now, notifs) {
   const teamIds = new Set(teams.map((t) => t.id));
   const allUsers = [...new Map([...users, ...proj.pUsers, ...supUsers].map((u) => [u.id, u])).values()];
   return {
-    me: pub(me), now, notifs, teams: teams.map(mapTeam), users: allUsers.map(pub),
+    teams: teams.map(mapTeam), users: allUsers.map(pub),
     projects: proj.list.map(mapProject), projectTeams: proj.pTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
     tasks: tasks.map(mapTask), breaks: breaks.map(mapBreak), reports: reports.map(mapReport), leaves: leaves.map(mapLeave),
     announcements: announcements.filter((a) => !a.team_id || teamIds.has(a.team_id)).map(mapAnnouncement),
@@ -548,9 +554,8 @@ const myTask = async (sb, me, id) => {
 
 const userRoutes = {
   async state({ sb, me, now }) {
-    await must(sb.from('users').update({ last_seen: now }).eq('id', me.id));
-    await sweep(sb, now);
-    return json(await snapshot(sb, me.id, now));
+    await Promise.all([must(sb.from('users').update({ last_seen: now }).eq('id', me.id)), sweep(sb, now)]);
+    return json(await snapshot(sb, me.id, now, me.role));
   },
 
   async 'notif/read'({ sb, me, body }) {
@@ -570,18 +575,18 @@ const userRoutes = {
   },
 
   async 'task/start'({ sb, me, body, now }) {
-    const t = await myTask(sb, me, body.id);
+    const [t, running] = await Promise.all([myTask(sb, me, body.id), runningTasks(sb, me.id)]);
     if (t.status === 'done') fail('Task already finished');
-    await closeSessions(sb, me.id, now);
-    await closeBreaks(sb, me.id, now);
-    await must(sb.from('tasks').update({ status: 'paused' }).eq('assignee', me.id).eq('status', 'in_progress'));
-    const fresh = await must(sb.from('tasks').select('sessions,started_at').eq('id', t.id).maybeSingle());
-    await must(sb.from('tasks').update({
-      status: 'in_progress',
-      started_at: fresh.started_at || now,
-      sessions: [...(fresh.sessions || []), { s: now, e: null }],
-      ...(t.pause_at && Number(t.pause_at) <= now && { pause_at: null }), // a hold that already passed is stale
-    }).eq('id', t.id));
+    await Promise.all([
+      closeBreaks(sb, me.id, now),
+      ...pauseTasks(sb, running.filter((r) => r.id !== t.id), now),
+      must(sb.from('tasks').update({
+        status: 'in_progress',
+        started_at: t.started_at || now,
+        sessions: [...closeAt(t.sessions, now), { s: now, e: null }],
+        ...(t.pause_at && Number(t.pause_at) <= now && { pause_at: null }), // a hold that already passed is stale
+      }).eq('id', t.id)),
+    ]);
   },
 
   // Schedule (or clear, with no `at`) an automatic pause, e.g. "pause at 4:45 when the office closes".
@@ -598,11 +603,12 @@ const userRoutes = {
   },
 
   async 'task/break'({ sb, me, body, now }) {
-    const t = await must(sb.from('tasks').select('*').eq('assignee', me.id).eq('status', 'in_progress').limit(1).maybeSingle());
-    if (!t) fail('Start a task first');
-    await closeSessions(sb, me.id, now);
-    await must(sb.from('tasks').update({ status: 'paused' }).eq('id', t.id));
-    await must(sb.from('breaks').insert({ id: uid(), user_id: me.id, type: oneOf(body.type, ['lunch', 'break'], 'break'), task_id: t.id, s: now, e: null }));
+    const running = await runningTasks(sb, me.id);
+    if (!running.length) fail('Start a task first');
+    await Promise.all([
+      ...pauseTasks(sb, running, now),
+      must(sb.from('breaks').insert({ id: uid(), user_id: me.id, type: oneOf(body.type, ['lunch', 'break'], 'break'), task_id: running[0].id, s: now, e: null })),
+    ]);
   },
 
   async 'task/idle'({ sb, me, body, now }) {
@@ -613,9 +619,10 @@ const userRoutes = {
   async 'task/resume'({ sb, me, now }) {
     const b = await must(sb.from('breaks').select('*').eq('user_id', me.id).is('e', null).order('s', { ascending: true }).limit(1).maybeSingle());
     if (!b) fail('You are not on a break');
-    await must(sb.from('breaks').update({ e: now }).eq('id', b.id));
-    if (!b.task_id) return;
-    const t = await must(sb.from('tasks').select('*').eq('id', b.task_id).eq('assignee', me.id).maybeSingle());
+    const [, t] = await Promise.all([
+      must(sb.from('breaks').update({ e: now }).eq('id', b.id)),
+      b.task_id ? must(sb.from('tasks').select('id,status,sessions,pause_at').eq('id', b.task_id).eq('assignee', me.id).maybeSingle()) : null,
+    ]);
     if (t && t.status !== 'done') {
       await must(sb.from('tasks').update({
         status: 'in_progress',
@@ -634,13 +641,11 @@ const userRoutes = {
   async 'task/done'({ sb, me, body, now }) {
     const t = await myTask(sb, me, body.id);
     if (t.status === 'done') return; // already finished: don't re-notify or move done_at
-    await must(sb.from('tasks').update({
-      sessions: (t.sessions || []).map((s) => (s.e ? s : { ...s, e: now })),
-      status: 'done',
-      done_at: now,
-    }).eq('id', t.id));
-    await closeBreaks(sb, me.id, now);
-    await notify(sb, [...await adminIds(sb), ...(t.supervisors || [])], 'task', `${me.name} finished a task`, t.title);
+    await Promise.all([
+      must(sb.from('tasks').update({ sessions: closeAt(t.sessions, now), status: 'done', done_at: now }).eq('id', t.id)),
+      closeBreaks(sb, me.id, now),
+      adminIds(sb).then((ids) => notify(sb, [...ids, ...(t.supervisors || [])], 'task', `${me.name} finished a task`, t.title)),
+    ]);
   },
 
   async 'report/create'({ sb, me, body, now }) {
@@ -1130,15 +1135,17 @@ async function handle(req, ctx0) {
     ctx.body = await readBody(req, route === 'file/upload' ? FILE_BODY_BYTES : BIG_BODY_ROUTES.has(route) ? MAX_BODY_BYTES : SMALL_BODY_BYTES);
     const res = await handler(ctx);
     // Every admin change (the DGM's included) and every profile change is recorded (never passwords or photos).
+    // audit() never throws, so it is written alongside the snapshot below.
+    let logged = null;
     if (isAdminRoute || route === 'profile/update') {
       const b = ctx.body, label = [b.email, b.name, b.title].find((v) => typeof v === 'string');
-      await audit(ctx.sb, req, ctx.me.id, route, idOf(b.id) || (route === 'profile/update' ? ctx.me.id : null),
+      logged = audit(ctx.sb, req, ctx.me.id, route, idOf(b.id) || (route === 'profile/update' ? ctx.me.id : null),
         [label, typeof b.password === 'string' && b.password ? 'password changed' : null, b.avatar !== undefined ? 'photo changed' : null].filter(Boolean).join(' · ') || null);
     }
-    if (res) return res;
+    if (res) { await logged; return res; }
     // Hand back the fresh snapshot so the client needn't make a second request to see the change.
     // The action has already succeeded, so a failure here only drops the snapshot.
-    const state = await snapshot(ctx.sb, ctx.me.id, Date.now()).catch((e) => { console.error('snapshot failed', e); return null; });
+    const [state] = await Promise.all([snapshot(ctx.sb, ctx.me.id, Date.now(), ctx.me.role).catch((e) => { console.error('snapshot failed', e); return null; }), logged]);
     return json(state ? { ok: true, state } : { ok: true });
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
