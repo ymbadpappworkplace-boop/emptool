@@ -14,6 +14,8 @@ import { SCHEMAS, FIELDS, LIMITS, STAFF_ROLES, validate, firstError, normalize }
 export const dynamic = 'force-dynamic';
 
 const IDLE_MS = 10 * 60 * 1000;
+// Seen within this long counts as online (`isOnline` in lib/client.js uses the same window).
+const ONLINE_MS = 30_000;
 // Bodies are capped while they are read. Only the two routes that carry a photo get room for one;
 // sign-in gets the least, because anyone can send it.
 const MAX_BODY_BYTES = 600_000;
@@ -298,6 +300,55 @@ async function applyIdle(sb, u, since, now) {
   return true;
 }
 
+// The last time a user provably did something, from the audit log (0 if unknown or no audit table).
+// login/fail is not theirs (anyone can type their email), so it doesn't count.
+const ACTIVITY = ['login/ok', 'logout', 'profile/update'];
+async function lastActivity(sb, userId) {
+  const row = await must(sb.from('audit').select('at').eq('actor', userId).in('action', ACTIVITY).order('at', { ascending: false }).limit(1).maybeSingle())
+    .catch((e) => { if (NO_TABLE_RE.test(e?.message || '')) return null; throw e; });
+  return row ? Number(row.at) : 0;
+}
+
+// last_seen 0 means signed out (older versions zeroed it on logout) or imported. Such a user can't be
+// working, yet a timer or break left open when they signed out ran on forever: they showed as
+// "Working" with hours piling up, and the idle sweep never stopped it (it needs a last_seen).
+// Close those at the user's last recorded activity (their sign-out), or count nothing if there's no
+// record, and restore last_seen from the log so they read "Last seen …", not "Never signed in".
+const settledUsers = new Set(); // checked on this server and nothing to fix; skipped until something is left open again
+async function settleSignedOut(sb, now) {
+  const ids = (await must(sb.from('users').select('id').in('role', STAFF_ROLES).eq('last_seen', 0))).map((u) => u.id);
+  if (!ids.length) return;
+  const [tasks, breaks] = await Promise.all([
+    must(sb.from('tasks').select('id,assignee,sessions').in('assignee', ids).eq('status', 'in_progress')),
+    must(sb.from('breaks').select('id,user_id,s').in('user_id', ids).is('e', null)),
+  ]);
+  const open = (id) => tasks.some((t) => t.assignee === id) || breaks.some((b) => b.user_id === id);
+  await Promise.all(ids.filter((id) => open(id) || !settledUsers.has(id)).map(async (id) => {
+    const last = Math.min(now, await lastActivity(sb, id));
+    const stop = (s) => Math.max(s, last); // never before the session or break began
+    await Promise.all([
+      ...tasks.filter((t) => t.assignee === id).map((t) => must(sb.from('tasks')
+        .update({ status: 'paused', sessions: (t.sessions || []).map((s) => (s.e ? s : { ...s, e: stop(s.s) })) })
+        .eq('id', t.id).eq('status', 'in_progress'))),
+      ...breaks.filter((b) => b.user_id === id).map((b) => must(sb.from('breaks').update({ e: stop(Number(b.s)) }).eq('id', b.id).is('e', null))),
+      // Only while still 0: a sign-in meanwhile has set the real time.
+      last && must(sb.from('users').update({ last_seen: Math.min(last, now - ONLINE_MS) }).eq('id', id).eq('last_seen', 0)),
+    ]);
+    settledUsers.add(id);
+  }));
+}
+
+// A break (lunch, break, idle) is closed by "I'm back". Someone who went home without signing out
+// never presses it, so their break, and "Idle today", kept growing all night. Once they've been gone
+// AWAY_MS (longer than any real lunch, even with the laptop asleep), end it when they were last seen.
+const AWAY_MS = 3 * 36e5;
+async function closeAbandonedBreaks(sb, staleUsers, now) {
+  const seen = new Map(staleUsers.filter((u) => Number(u.last_seen) < now - AWAY_MS).map((u) => [u.id, Number(u.last_seen)]));
+  if (!seen.size) return;
+  const open = await must(sb.from('breaks').select('id,user_id,s').in('user_id', [...seen.keys()]).is('e', null));
+  await Promise.all(open.map((b) => must(sb.from('breaks').update({ e: Math.max(Number(b.s), seen.get(b.user_id)) }).eq('id', b.id).is('e', null))));
+}
+
 // Pauses a running task whose scheduled "hold" time has passed. Time is counted only up to
 // `pause_at`, however late the sweep runs. A hold that no longer applies is just cleared.
 async function applyHold(sb, t) {
@@ -343,6 +394,8 @@ async function runSweep(sb, now) {
     ...[must(sb.from('sessions').delete().lt('expires_at', now)), must(sb.from('audit').delete().lt('at', now - AUDIT_KEEP_MS))]
       .map((p) => p.catch((e) => { if (!NO_TABLE_RE.test(e?.message || '')) throw e; })),
     ...users.map((u) => applyIdle(sb, u, Number(u.last_seen), now)),
+    settleSignedOut(sb, now),
+    closeAbandonedBreaks(sb, users, now),
     ...heldTasks.map((t) => applyHold(sb, t)),
     ...dueReminders.map(async (r) => {
       await must(sb.from('reminders').update({ fired: true }).eq('id', r.id));
@@ -399,14 +452,22 @@ const publicRoutes = {
     return res;
   },
 
-  async logout({ sb, req }) {
+  async logout({ sb, req, now }) {
     const token = (await cookies()).get(SESSION_COOKIE)?.value;
     const me = await userFromToken(token);
     // Deleting the row is what signs out: a copied cookie stops working too.
     await endSession(sb, token);
     if (me) {
-      await must(sb.from('users').update({ last_seen: 0 }).eq('id', me.id));
-      await audit(sb, req, me.id, 'logout', me.id);
+      // Signing out ends the working day: the timer and any break stop now, so nobody shows as
+      // "Working" (with hours ticking up) after they've left. last_seen keeps the real time, just
+      // outside the online window, so they show offline at once as "Last seen", not "Never signed in".
+      const running = await runningTasks(sb, me.id);
+      await Promise.all([
+        ...pauseTasks(sb, running, now),
+        closeBreaks(sb, me.id, now),
+        must(sb.from('users').update({ last_seen: now - ONLINE_MS }).eq('id', me.id)),
+        audit(sb, req, me.id, 'logout', me.id),
+      ]);
     }
     const res = json({ ok: true });
     res.cookies.set({ ...sessionCookie(''), maxAge: 0 });
