@@ -4,7 +4,7 @@ FutureGen Flow: an employee time/task tracker. Next.js 14 (App Router, plain JS,
 
 ## Commands
 - `npm run dev`: dev server on :3000. `npm run build`: production build. There are **no tests and no linter**; `npm run build` is the only check.
-- `npm run db:setup` writes `.env.local` and creates the first admin. `npm run db:import` imports the legacy `data/db.json`. `npm run admin:password` resets the admin password. `npm run dgm:setup` (`scripts/setup-dgm.mjs`) creates or updates the single DGM (`--email`, `--name`, or `DGM_*` env; password at a hidden prompt) and deletes its sessions when it changes.
+- `npm run db:setup` writes `.env.local` and creates the first admin. `npm run db:import` imports the legacy `data/db.json`. `npm run admin:password` resets the admin password. `npm run dgm:setup` (`scripts/setup-dgm.mjs`) creates or updates the single DGM (`--email`, `--name`, or `DGM_*` env; password at a hidden prompt) and deletes its sessions when it changes. `npm run hours:backfill -- --users "A,B" [--days 20] [--hours 8|7-8] [--start 09:00] [--project X] [--apply]` (`scripts/backfill-hours.mjs`) records time worked outside the tracker as sessions on one done "Offline project work" task per person (weekdays only, approved leave skipped, already-tracked time counted, audited); it is a dry run without `--apply`.
 - Shell is Windows PowerShell. In PowerShell, quote the path `app/api/[...r]/route.js` with `-LiteralPath`, because brackets are wildcards there.
 
 ## Architecture (read these first, don't scan the whole repo)
