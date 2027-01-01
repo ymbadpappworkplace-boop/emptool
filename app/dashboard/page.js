@@ -1,6 +1,6 @@
 'use client';
 import { useState, useMemo } from 'react';
-import { useApp, useTick, useIdle, clock, hm, hrs, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
+import { useApp, useTick, useIdle, IdlePill, IdleWarn, clock, hm, hrs, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm, HoldControl } from '@/components/employee-forms';
 import { TaskBoard, statusTag } from '@/components/task-board';
@@ -9,7 +9,7 @@ export default function Employee() {
   const { s, act, toasts, logout } = useApp('employee'); const [tab, setTab] = useState('home');
   useTick();
   const running = s?.tasks.find((t) => t.sessions.some((x) => !x.e));
-  useIdle(!!running, act);
+  const ic = useIdle(!!running, act);
   // Past days don't change between snapshots, so the streak's walk back through them runs once per snapshot, not every tick.
   const pastStreak = useMemo(() => {
     if (!s) return 0; const n = Date.now() + s.skew; let k = 0;
@@ -103,6 +103,7 @@ export default function Employee() {
                 {goalPct >= 100 ? <span className="pill" style={{ '--c': 'var(--gr)' }}><Icon n="check" size={13} />Daily goal reached</span>
                   : <span className="pill" style={{ '--c': running ? 'var(--gr)' : 'var(--mu)' }}><Icon n="target" size={13} />{hm(left)} to your 8h goal{running && ` · on pace to finish at ${time(now + left)}`}</span>}
                 {streak > 1 && <span className="pill" style={{ '--c': 'var(--am)' }}><Icon n="flame" size={13} />{streak}-day streak</span>}
+                <IdlePill ic={ic} />
               </div>
               <div className="sub" style={{ margin: '0 0 4px' }}>{running ? 'Working on' : 'Status'}</div>
               <h2 style={{ fontSize: 24 }}>{running ? running.title : onBreak ? (onBreak.type === 'lunch' ? 'At lunch' : idle ? 'Auto-paused (idle)' : 'On a break') : 'No task running'}</h2>
@@ -189,6 +190,7 @@ export default function Employee() {
         </div>}
       </Shell>
 
+      <IdleWarn ic={ic} />
       {idle && <div className="modal"><div className="box">
         <span className="kico" style={{ '--c': '#FF6B81', width: 56, height: 56, margin: '0 auto 14px' }}><Icon n="moon" size={26} /></span>
         <h2>You were away for {hm(now - onBreak.s)}</h2>

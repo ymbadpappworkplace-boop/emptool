@@ -149,4 +149,4 @@ If login fails on Vercel, the usual causes are: env vars missing or misspelled, 
 
 ## Features
 
-Teams · team tasks · announcements · meetings · reminders · notification centre (+ browser alerts) · idle detection (10 min) · kanban board · CSV export · weekly chart · profiles with photos.
+Teams · team tasks · announcements · meetings · reminders · notification centre (+ browser alerts) · idle detection (10 min without mouse or keyboard use, anywhere on the computer in Chrome/Edge, then a 2-minute "Still working?" prompt) · kanban board · CSV export · weekly chart · profiles with photos.

@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef } from 'react';
-import { api, useApp, useTick, useIdle, clock, hm, hrs, dayStart, time, dateStr, dt, ymd, ago, safeUrl, workedMs, breakMs, isOnline, toCsv, Avatar, DayBar, Icon, Shell, Stat, Loader } from '@/lib/client';
+import { api, useApp, useTick, useIdle, IdlePill, IdleWarn, clock, hm, hrs, dayStart, time, dateStr, dt, ymd, ago, safeUrl, workedMs, breakMs, isOnline, toCsv, Avatar, DayBar, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { FormCard, TextArea, TextInput, useForm } from '@/components/form';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm, HoldControl } from '@/components/employee-forms';
@@ -78,7 +78,7 @@ export default function Dgm() {
   const [ed, setEd] = useState(null), [pre, setPre] = useState(null), [pf, setPf] = useState(''), [ps, setPs] = useState('activity'), [pview, setPview] = useState('grid'); // ed: { k, id } open in the edit drawer; pre: person to assign to
   useTick();
   const running = s?.tasks.find((t) => t.assignee === s.me.id && t.sessions.some((x) => !x.e));
-  useIdle(!!running, act);
+  const ic = useIdle(!!running, act);
   if (!s) return <Loader />;
   const now = Date.now() + s.skew, d0 = dayStart(now), today = ymd(now), { me, users, reports, teams, announcements, meetings, reminders } = s;
   const all = s.tasks, projects = s.projects || [], notes = s.notes || [], files = s.files || [], missing = s.schemaMissing || [];
@@ -353,6 +353,7 @@ export default function Dgm() {
                 {nextMeet && <span className="pill" style={{ '--c': 'var(--cy)' }}><Icon n="video" size={13} />{meetIn <= 0 ? 'Meeting now' : meetIn < 60 ? `Meeting in ${meetIn} min` : `Meeting at ${time(nextMeet.at)}`}: {nextMeet.title}{meetIn < 15 && safeUrl(nextMeet.link) && <a href={safeUrl(nextMeet.link)} target="_blank" rel="noopener noreferrer">Join</a>}</span>}
                 {goalPct >= 100 ? <span className="pill" style={{ '--c': 'var(--gr)' }}><Icon n="check" size={13} />Daily goal reached</span> : <span className="pill" style={{ '--c': running ? 'var(--gr)' : 'var(--mu)' }}><Icon n="target" size={13} />{hm(left)} to your 8h goal{running && ` · on pace for ${time(now + left)}`}</span>}
                 {streak > 1 && <span className="pill" style={{ '--c': 'var(--am)' }}><Icon n="flame" size={13} />{streak}-day streak</span>}
+                <IdlePill ic={ic} />
               </div>
               <div className="sub" style={{ margin: '0 0 4px' }}>{running ? 'Working on' : 'Status'}</div>
               <h2 style={{ fontSize: 24 }}>{running ? running.title : onBreak ? (onBreak.type === 'lunch' ? 'At lunch' : idle ? 'Auto-paused (idle)' : 'On a break') : 'No task running'}</h2>
@@ -456,6 +457,7 @@ export default function Dgm() {
         <div className="row sp" style={{ marginBottom: 14 }}><strong className="ell">{pv.name}</strong><button className="ico" aria-label="Close preview" onClick={closePv}><Icon n="x" /></button></div>
         <img src={pv.url} alt={pv.name} /></div></div>}
 
+      <IdleWarn ic={ic} />
       {idle && <div className="modal"><div className="box">
         <span className="kico" style={{ '--c': '#FF6B81', width: 56, height: 56, margin: '0 auto 14px' }}><Icon n="moon" size={26} /></span>
         <h2>You were away for {hm(now - onBreak.s)}</h2>
