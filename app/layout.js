@@ -6,7 +6,7 @@ export const metadata = { title: 'FutureGen Flow', description: 'Project managem
 // Rendering it on the server means no flash of the wrong theme and no inline script for the CSP to block.
 const themeOf = async () => ((await cookies()).get('theme')?.value === 'light' ? 'light' : 'dark');
 export async function generateViewport() {
-  return { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: (await themeOf()) === 'light' ? '#EEEEEE' : '#060A1C' };
+  return { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: (await themeOf()) === 'light' ? '#EEEEEE' : '#000000' };
 }
 // Pages render per request so each one carries the fresh CSP nonce from proxy.js (a page built
 // ahead of time would have no nonce, and the strict policy would block its scripts).

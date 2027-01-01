@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react';
 import { useApp, useTick, useIdle, clock, hm, hrs, dayStart, time, dateStr, dt, ago, safeUrl, workedMs, breakMs, isOnline, Avatar, DayBar, events, Icon, Shell, Stat, Loader } from '@/lib/client';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm, HoldControl } from '@/components/employee-forms';
+import { TaskBoard, statusTag } from '@/components/task-board';
 
 export default function Employee() {
   const { s, act, toasts, logout } = useApp('employee'); const [tab, setTab] = useState('home');
@@ -50,8 +51,8 @@ export default function Employee() {
       <div key={t.id} className={'tcard ' + (live ? 'run ' : '') + (t.status !== 'done' && t.priority !== 'low' ? 'p-' + t.priority : '')}>
         <div className="row sp wrap"><strong>{t.title}</strong><span className={'chip ' + t.priority}>{t.priority}</span></div>
         {t.description && <div className="sub prose" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
-        <div className="row wrap" style={{ margin: '10px 0' }}>{pj && <span className="tag" style={{ '--c': pj.color }}><Icon n="folder" size={12} />{pj.name}</span>}{tm &&<span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}{dueTag(t)}<span className="tag" style={{ '--c': 'var(--gr)' }}>{hm(workedMs([t], now))} worked</span></div>
-        {t.status !== 'done' && <div className="row">
+        <div className="row wrap" style={{ margin: '10px 0' }}>{pj && <span className="tag" style={{ '--c': pj.color }}><Icon n="folder" size={12} />{pj.name}</span>}{tm &&<span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}{statusTag(t, now)}{dueTag(t)}<span className="tag" style={{ '--c': 'var(--gr)' }}>{hm(workedMs([t], now))} worked</span></div>
+        {t.status !== 'done' && <div className="row wrap">
           {!live && <button className="btn gr sm" onClick={() => act('task/start', { id: t.id }, 'Task started')}><Icon n="play" size={12} /> {t.sessions.length ? 'Continue' : 'Start'}</button>}
           {t.sessions.length > 0 && <button className="btn ghost sm" onClick={() => act('task/done', { id: t.id }, 'Task finished')}><Icon n="check" size={12} /> Done</button>}
           {live && <span className="chip in_progress" style={{ fontVariantNumeric: 'tabular-nums' }}>Running · {clock(now - sessStart)}</span>}
@@ -140,8 +141,7 @@ export default function Employee() {
               <div className="card"><h2>Upcoming meetings</h2>{upcoming.slice(0, 3).map(meet)}{!upcoming.length && <div className="empty">No meetings scheduled.</div>}</div></div>
           </div></>}
 
-        {tab === 'board' && <div className="kan">{[['To do', (t) => t.status === 'todo'], ['In progress', (t) => ['in_progress', 'paused'].includes(t.status)], ['Done', (t) => t.status === 'done']].map(([l, f]) => (
-          <div className="kcol" key={l}><h3>{l}<span>{sorted.filter(f).length}</span></h3>{sorted.filter(f).map((t) => taskCard(t))}{!sorted.some(f) && <div className="empty" style={{ padding: 18, fontSize: 12.5 }}>Nothing here.</div>}</div>))}</div>}
+        {tab === 'board' && <TaskBoard id="emp" tasks={tasks} now={now} card={taskCard} text={(t) => [projOf(t.projectId)?.name, teamOf(t.teamId)?.name].join(' ')} empty="Nothing assigned yet." placeholder="Search task, project or team" />}
 
         {tab === 'supervise' && <>
           <div className="grid g4" style={{ marginBottom: 20 }}>

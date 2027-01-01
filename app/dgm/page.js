@@ -5,6 +5,7 @@ import { FormCard, TextArea, TextInput, useForm } from '@/components/form';
 import { ProfileEditor } from '@/components/profile-editor';
 import { ReportForm, LeaveForm, ReminderForm, HoldControl } from '@/components/employee-forms';
 import { TaskForm, TaskEditForm, LeaveEditForm, MeetingForm, AnnouncementForm } from '@/components/admin-forms';
+import { TaskBoard, statusTag } from '@/components/task-board';
 import { SCHEMAS, LIMITS } from '@/lib/validation';
 
 // The DGM (Deputy General Manager) dashboard: everyone's progress; assigning and managing tasks,
@@ -16,7 +17,6 @@ const GOAL = 8 * 36e5, DAY = 864e5;
 // People filters (by live state, in this order) and task-list filters.
 const PSTATE = [['', 'Everyone'], ['working', 'Working'], ['break', 'On break'], ['online', 'Online'], ['leave', 'On leave'], ['offline', 'Offline']];
 const PRANK = { working: 0, break: 1, online: 2, leave: 3, offline: 4 };
-const TSTATE = [['open', 'Open'], ['overdue', 'Overdue'], ['done', 'Done'], ['all', 'All']];
 const PREVIEW_RE = /^image\/(png|jpeg|gif|webp|avif|bmp)$/; // never svg: it can carry script
 const bytes = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1, i + 5).toUpperCase() : 'FILE'; };
@@ -75,7 +75,7 @@ function FileDrop({ act, flash, used, count }) {
 export default function Dgm() {
   const { s, act, toasts, logout, flash } = useApp('dgm'); const [tab, setTab] = useState('overview');
   const [sel, setSel] = useState(null), [q, setQ] = useState(''), [tf, setTf] = useState(''), [en, setEn] = useState(null), [nq, setNq] = useState(''), [pv, setPv] = useState(null);
-  const [ed, setEd] = useState(null), [tq, setTq] = useState(''), [ts, setTs] = useState('open'), [pre, setPre] = useState(null), [pf, setPf] = useState(''), [ps, setPs] = useState('activity'), [pview, setPview] = useState('grid'); // ed: { k, id } open in the edit drawer; pre: person to assign to
+  const [ed, setEd] = useState(null), [pre, setPre] = useState(null), [pf, setPf] = useState(''), [ps, setPs] = useState('activity'), [pview, setPview] = useState('grid'); // ed: { k, id } open in the edit drawer; pre: person to assign to
   useTick();
   const running = s?.tasks.find((t) => t.assignee === s.me.id && t.sessions.some((x) => !x.e));
   useIdle(!!running, act);
@@ -139,10 +139,7 @@ export default function Dgm() {
   const leaveH = s.leaves.filter((l) => l.userId !== me.id && l.status !== 'pending').sort((a, b) => (b.decidedAt || b.createdAt) - (a.decidedAt || a.createdAt));
   const ldays = (l) => Math.round((new Date(l.to + 'T12:00') - new Date(l.from + 'T12:00')) / DAY) + 1;
   const group = (t) => (t.groupId ? all.filter((x) => x.groupId === t.groupId && x.assignee !== me.id).length : 1); // the DGM's own copy is not theirs to edit
-  const tql = tq.trim().toLowerCase();
-  const tfit = { open, overdue: (t) => open(t) && t.due && t.due < today, done: (t) => !open(t), all: () => true };
-  const mbase = tab === 'tasks' ? all.filter((t) => t.assignee !== me.id && (!tql || [t.title, U(t.assignee)?.name, PJ(t.projectId)?.name].some((v) => v && v.toLowerCase().includes(tql)))) : [];
-  const managed = mbase.filter(tfit[ts]).sort((a, b) => byPri(a, b) || b.createdAt - a.createdAt);
+  const mbase = tab === 'tasks' ? all.filter((t) => t.assignee !== me.id) : []; // tasks the DGM manages: everyone's but their own
   const used = files.reduce((x, f) => x + f.size, 0);
 
   const hr = new Date(now).getHours(), greet = hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
@@ -159,7 +156,7 @@ export default function Dgm() {
       {t.description && <div className="sub prose clamp" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{t.description}</div>}
       <div className="row wrap" style={{ margin: '10px 0 0', gap: 6 }}>
         {!mine && <span className="row" style={{ gap: 6, marginRight: 4 }}><Avatar name={u?.name || '?'} avatar={u?.avatar} on={u && isOnline(u, now)} size={22} /><small>{u?.name || 'Removed'}</small></span>}
-        {pj && <span className="tag" style={{ '--c': pj.color }}><Icon n="folder" size={12} />{pj.name}</span>}{tm && <span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}{dueTag(t)}<span className="tag" style={{ '--c': 'var(--gr)' }}>{hm(workedMs([t], now))} worked</span></div>
+        {pj && <span className="tag" style={{ '--c': pj.color }}><Icon n="folder" size={12} />{pj.name}</span>}{tm && <span className="tag" style={{ '--c': tm.color }}><Icon n="users" size={12} />{tm.name}</span>}{statusTag(t, now)}{dueTag(t)}<span className="tag" style={{ '--c': 'var(--gr)' }}>{hm(workedMs([t], now))} worked</span></div>
       {mine && open(t) && <div className="row wrap" style={{ marginTop: 10 }}>
         {!isLive && <button className="btn gr sm" onClick={() => act('task/start', { id: t.id }, 'Task started')}><Icon n="play" size={12} /> {t.sessions.length ? 'Continue' : 'Start'}</button>}
         {t.sessions.length > 0 && <button className="btn ghost sm" onClick={() => act('task/done', { id: t.id }, 'Task finished')}><Icon n="check" size={12} /> Done</button>}
@@ -327,11 +324,7 @@ export default function Dgm() {
           <TaskForm key={pre || 'new'} act={act} users={staff} teams={teams} projects={projects} noSup={noSup} assignees={pre ? [pre] : []} />
           <p className="sub" style={{ fontSize: 12, margin: '-6px 0 26px' }}>Everyone you assign is notified. Your own tasks come from the admin.</p>
           <h2>Tasks you manage</h2>
-          <div className="fchips" role="group" aria-label="Filter by status">{TSTATE.map(([k, l]) => <button key={k} className={'fchip' + (ts === k ? ' on' : '')} aria-pressed={ts === k} onClick={() => setTs(k)}>{l}<b>{mbase.filter(tfit[k]).length}</b></button>)}</div>
-          <div className="row wrap filters"><div className="search"><Icon n="search" size={15} /><input value={tq} onChange={(e) => setTq(e.target.value)} placeholder="Search task, person or project" aria-label="Search tasks" /></div>
-            <small style={{ color: 'var(--mu)', marginLeft: 'auto' }}>{managed.length} task{managed.length === 1 ? '' : 's'}</small></div>
-          <div className="grid g2 even tgrid">{managed.slice(0, 60).map((t) => taskCard(t, false))}</div>{managed.length > 60 && <div className="empty" style={{ padding: 14 }}>Showing 60 of {managed.length}. Search to narrow it down.</div>}
-          {!managed.length && <div className="empty">{tql ? 'No task matches that search.' : ts === 'overdue' ? 'Nothing overdue.' : 'No tasks here yet.'}</div>}</>}
+          <TaskBoard id="dgm-managed" tasks={mbase} now={now} card={(t) => taskCard(t, false)} layout="cards" text={(t) => [U(t.assignee)?.name, PJ(t.projectId)?.name, T(t.teamId)?.name].join(' ')} empty="No tasks yet. Assign one above." placeholder="Search task, person or project" /></>}
 
         {tab === 'approvals' && <div className="grid g2 even">
           <div><h2>Waiting for you · {leaveQ.length}</h2>{leaveQ.map((l) => leaveRow(l))}{!leaveQ.length && <div className="empty">No pending requests. You’re all caught up.</div>}</div>
@@ -376,8 +369,7 @@ export default function Dgm() {
             </div>
           </div>
           <div className="card"><h2>Your day</h2><DayBar tasks={tasks} breaks={breaks} now={now} day={now} /></div>
-          <div className="kan">{[['To do', (t) => t.status === 'todo'], ['In progress', (t) => ['in_progress', 'paused'].includes(t.status)], ['Done', (t) => t.status === 'done']].map(([l, f]) => (
-            <div className="kcol" key={l}><h3>{l}<span>{sorted.filter(f).length}</span></h3>{sorted.filter(f).map((t) => taskCard(t))}{!sorted.some(f) && <div className="empty" style={{ padding: 18, fontSize: 12.5 }}>Nothing here.</div>}</div>))}</div>
+          <TaskBoard id="dgm-work" tasks={tasks} now={now} card={(t) => taskCard(t)} text={(t) => [PJ(t.projectId)?.name, T(t.teamId)?.name].join(' ')} empty="No tasks assigned to you yet." placeholder="Search task, project or team" />
           {sup.length > 0 && <><h2 style={{ marginTop: 24 }}><Icon n="eye" size={15} /> You supervise</h2><div className="grid g2 even">{sup.map((t) => taskCard(t, false))}</div></>}</>}
 
         {tab === 'impact' && impact()}
